@@ -78,13 +78,19 @@ class TelemetryLogHandler(logging.Handler):
         self.buffer: deque = deque(maxlen=maxlen)
         self._seq = 0
         self.on_log = on_log
+        self._last_rate_limit_log_ts: float = 0.0
 
     def emit(self, record: logging.LogRecord):
         try:
-            # Avoid feedback loops if TelemetryServer logs send warnings
-            if record.name == "TelemetryServer" and "client" in record.getMessage().lower():
-                pass
-            msg = _redact_secrets(record.getMessage())
+            raw_msg = record.getMessage()
+            # Throttle repetitive MCP limiter backoff warnings in UI terminal
+            if "backing off" in raw_msg.lower() and "rate limit" in raw_msg.lower():
+                now_ts = time.time()
+                if (now_ts - self._last_rate_limit_log_ts) < 30.0:
+                    return
+                self._last_rate_limit_log_ts = now_ts
+
+            msg = _redact_secrets(raw_msg)
             meta = _infer_log_engine_and_tag(record.name, msg)
             self._seq += 1
             entry: Dict[str, Any] = {
@@ -272,18 +278,31 @@ class TelemetryServer:
                 pass
         return dict(DEFAULT_SYMBOL_MAP)
 
+    @staticmethod
+    def _clean_ticker(sym: str) -> str:
+        s = re.sub(r":[A-Za-z0-9_]+$", "", str(sym or "")).strip().upper()
+        s = s.replace("/", "").replace("-", "").replace(" ", "")
+        if s in ("USNDAQ100", "US100", "NAS100"):
+            return "NAS100"
+        if s in ("GOLD", "XAUUSD"):
+            return "XAUUSD"
+        if s in ("SILVER", "XAGUSD"):
+            return "XAGUSD"
+        return s or "UNKNOWN"
+
     def _resolve_symbol(self, raw_pos: Dict[str, Any], symbol_map: Dict[str, str]) -> str:
         raw_sym = raw_pos.get("symbol") or raw_pos.get("asset_name") or raw_pos.get("active")
         if raw_sym:
-            return resolve_symbol_name(raw_sym, symbol_map)
+            cleaned = re.sub(r":[A-Za-z0-9_]+$", "", str(raw_sym)).strip()
+            return self._clean_ticker(resolve_symbol_name(cleaned, symbol_map))
         aid = raw_pos.get("asset_id")
         if aid is not None:
             resolved = resolve_symbol_name(str(aid), symbol_map)
             if resolved and not resolved.startswith("ID"):
-                return resolved
+                return self._clean_ticker(resolved)
         inst = raw_pos.get("instrument_id")
         if inst:
-            return resolve_symbol_name(str(inst), symbol_map)
+            return self._clean_ticker(resolve_symbol_name(str(inst), symbol_map))
         return "UNKNOWN"
 
     def _resolve_engine_for_position(self, pos_id: Any, pair: str, ledger_open_map: Dict[str, str]) -> str:
@@ -462,6 +481,12 @@ class TelemetryServer:
 
                     open_dt = _parse_iso_or_epoch(b.get("open_time") or ledger_row.get("open_time_utc"))
                     close_dt = _parse_iso_or_epoch(b.get("close_time") or b.get("time") or ledger_row.get("close_time_utc"))
+                    raw_reason = str(b.get("close_reason") or ledger_row.get("exit_reason") or "Closed")
+                    if raw_reason == "stop_loss":
+                        if pnl > 0.5:
+                            raw_reason = "trailing_sl"
+                        elif abs(pnl) <= 0.5:
+                            raw_reason = "breakeven_sl"
 
                     merged.append({
                         "id": pid,
@@ -472,7 +497,7 @@ class TelemetryServer:
                         "pnl": round(pnl, 2),
                         "pips": pips,
                         "rMultiple": round(pnl / 50.0, 2),
-                        "exitReason": str(b.get("close_reason") or ledger_row.get("exit_reason") or "Closed"),
+                        "exitReason": raw_reason,
                         "closedAt": close_dt.strftime("%m-%d %H:%M:%S") if close_dt else "--:--:--",
                         "closedDate": close_dt.strftime("%Y-%m-%d") if close_dt else "",
                         "_sortTs": close_dt.timestamp() if close_dt else 0.0,

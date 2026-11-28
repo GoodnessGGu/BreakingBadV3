@@ -557,9 +557,9 @@ class TelemetryServer:
         balance_id: Optional[int],
         symbol_map: Dict[str, str],
         full_sweep: bool = False,
-    ) -> List[Dict[str, Any]]:
+    ) -> Optional[List[Dict[str, Any]]]:
         if not balance_id or not self.forex_mcp:
-            return []
+            return None
 
         ledger_open_map: Dict[str, str] = {}
         try:
@@ -575,24 +575,32 @@ class TelemetryServer:
         do_full = full_sweep or (now - self._last_full_sweep_ts) >= 12.0 or not self._active_endpoints
 
         if do_full:
-            raw_positions = self.forex_mcp.list_positions(balance_id=balance_id) or []
+            fetched = self.forex_mcp.list_positions(balance_id=balance_id)
+            if fetched is None:
+                return None  # Rate-limited / transient failure — caller keeps last known positions
+            raw_positions = fetched
             self._last_full_sweep_ts = now
             eps = {p.get("_endpoint") for p in raw_positions if p.get("_endpoint")}
             if eps:
                 self._active_endpoints = eps
         else:
             seen_pids: Set[str] = set()
+            any_ok = False
             for ep in sorted(self._active_endpoints):
                 try:
-                    ep_pos = self.forex_mcp.list_positions(balance_id=balance_id, endpoint=ep) or []
-                    for p in ep_pos:
-                        pid = str(p.get("position_id") or p.get("id") or "")
-                        if pid and pid not in seen_pids:
-                            seen_pids.add(pid)
-                            p["_endpoint"] = ep
-                            raw_positions.append(p)
+                    ep_pos = self.forex_mcp.list_positions(balance_id=balance_id, endpoint=ep)
+                    if ep_pos is not None:
+                        any_ok = True
+                        for p in ep_pos:
+                            pid = str(p.get("position_id") or p.get("id") or "")
+                            if pid and pid not in seen_pids:
+                                seen_pids.add(pid)
+                                p["_endpoint"] = ep
+                                raw_positions.append(p)
                 except Exception as e:
                     logger.debug(f"[Telemetry] Targeted position fetch ({ep}) warning: {e}")
+            if not any_ok:
+                return None
 
         mapped_positions: List[Dict[str, Any]] = []
         for p in raw_positions:
@@ -672,10 +680,26 @@ class TelemetryServer:
             logger.debug(f"[Telemetry] Balance fetch warning: {e}")
 
         bid = bal_info.get("balance_id") if isinstance(bal_info, dict) else None
-        raw_amount = float(bal_info.get("amount", 0.0)) if isinstance(bal_info, dict) else 0.0
-        raw_equity = float(bal_info.get("equity", raw_amount)) if isinstance(bal_info, dict) else 0.0
+        if not isinstance(bal_info, dict):
+            # Rate-limited on balance query; return cached snapshot/tick instead of $0.00
+            if self._latest_snapshot is not None:
+                fallback = dict(self._latest_snapshot)
+                fallback["timestamp"] = int(time.time() * 1000)
+                return fallback
+            return {
+                "type": "tick",
+                "accountType": acct,
+                "strategies": self._build_strategies_payload([]),
+                "timestamp": int(time.time() * 1000),
+            }
+
+        raw_amount = float(bal_info.get("amount", 0.0))
+        raw_equity = float(bal_info.get("equity", raw_amount))
 
         mapped_positions = self._fetch_live_positions(bid, symbol_map, full_sweep=False)
+        if mapped_positions is None:
+            mapped_positions = list((self._latest_snapshot or {}).get("positions", []))
+
         pos_ids = {p["id"] for p in mapped_positions}
         positions_changed = self._last_position_ids is not None and pos_ids != self._last_position_ids
         self._last_position_ids = pos_ids
@@ -692,7 +716,7 @@ class TelemetryServer:
                 force_history=positions_changed,
             )
 
-        return {
+        tick_frame = {
             "type": "tick",
             "accountType": acct,
             "balance": round(raw_amount, 2),
@@ -701,6 +725,12 @@ class TelemetryServer:
             "positions": mapped_positions,
             "timestamp": int(time.time() * 1000),
         }
+        if self._latest_snapshot is not None:
+            self._latest_snapshot["balance"] = tick_frame["balance"]
+            self._latest_snapshot["equity"] = tick_frame["equity"]
+            self._latest_snapshot["strategies"] = tick_frame["strategies"]
+            self._latest_snapshot["positions"] = mapped_positions
+        return tick_frame
 
     def _build_full_snapshot_from_parts(
         self,
@@ -769,10 +799,26 @@ class TelemetryServer:
             logger.debug(f"[Telemetry] Balance fetch warning: {e}")
 
         bid = bal_info.get("balance_id") if isinstance(bal_info, dict) else None
-        raw_amount = float(bal_info.get("amount", 0.0)) if isinstance(bal_info, dict) else 0.0
-        raw_equity = float(bal_info.get("equity", raw_amount)) if isinstance(bal_info, dict) else 0.0
+        if not isinstance(bal_info, dict):
+            if self._latest_snapshot is not None:
+                return dict(self._latest_snapshot)
+            return {
+                "type": "snapshot",
+                "accountType": acct,
+                "strategies": self._build_strategies_payload([]),
+                "positions": [],
+                "closedTrades": [],
+                "equityCurve": [],
+                "logs": list(self.log_handler.buffer),
+                "timestamp": int(time.time() * 1000),
+            }
+
+        raw_amount = float(bal_info.get("amount", 0.0))
+        raw_equity = float(bal_info.get("equity", raw_amount))
 
         mapped_positions = self._fetch_live_positions(bid, symbol_map, full_sweep=True)
+        if mapped_positions is None:
+            mapped_positions = list((self._latest_snapshot or {}).get("positions", []))
         self._last_position_ids = {p["id"] for p in mapped_positions}
         return self._build_full_snapshot_from_parts(
             acct=acct,
@@ -826,16 +872,16 @@ class TelemetryServer:
         logger.info(f"📡 [Telemetry] Read-only dashboard client connected ({len(self.clients)} active)")
 
         try:
-            # Send pre-warmed snapshot immediately (<50ms) so the UI hydrates at once
+            # Send pre-warmed snapshot immediately (<50ms) so the UI hydrates at once;
+            # the continuous _broadcast_loop pushes fresh live ticks every ~1.5s without burst contention.
             if self._latest_snapshot is not None:
                 warm = dict(self._latest_snapshot)
                 warm["logs"] = list(self.log_handler.buffer)
                 warm["timestamp"] = int(time.time() * 1000)
                 await ws.send_json(warm)
-
-            # Immediately follow with a fresh live broker snapshot
-            fresh = await asyncio.to_thread(self._collect_snapshot_sync, False)
-            await ws.send_json(fresh)
+            else:
+                fresh = await asyncio.to_thread(self._collect_snapshot_sync, False)
+                await ws.send_json(fresh)
 
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT and msg.data.strip().lower() == "ping":

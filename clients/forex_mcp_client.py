@@ -228,9 +228,9 @@ class IQForexMCPClient:
         # Shared rate limiter and short-TTL query caches
         self._rate_limiter = TokenBucketLimiter()
         self._position_cache: Optional[Tuple[float, Any, int, int, Any]] = None  # (ts, result, skip, limit, bal_id)
-        self._position_cache_ttl: float = 3.0
+        self._position_cache_ttl: float = 1.2
         self._balance_cache: Optional[Tuple[float, Any, str]] = None  # (ts, result, types)
-        self._balance_cache_ttl: float = 6.0
+        self._balance_cache_ttl: float = 1.5
         self._asset_cache_fetched_at: float = 0.0
         self._asset_cache_ttl: float = 3600.0
         self._cache_lock = threading.Lock()

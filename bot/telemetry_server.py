@@ -220,6 +220,9 @@ class TelemetryServer:
         self._history_cache_ttl: float = 20.0
         self._history_cache_trades: List[Dict[str, Any]] = []
 
+        # Dashboard view filters (toggled via Telegram commands)
+        self._active_filters: Dict[str, bool] = {"remove_sd": False}
+
     def _on_log_record(self, entry: Dict[str, Any]):
         """Immediately push live log lines to connected dashboard clients."""
         if not self._running or not self._loop or not self.clients:
@@ -748,6 +751,7 @@ class TelemetryServer:
             "equity": round(raw_equity, 2),
             "strategies": self._build_strategies_payload(mapped_positions),
             "positions": mapped_positions,
+            "filters": dict(self._active_filters),
             "timestamp": int(time.time() * 1000),
         }
         if self._latest_snapshot is not None:
@@ -804,6 +808,7 @@ class TelemetryServer:
             "closedTrades": mapped_closed,
             "equityCurve": rev_pts,
             "logs": list(self.log_handler.buffer),
+            "filters": dict(self._active_filters),
             "timestamp": int(time.time() * 1000),
         }
         self._latest_snapshot = snapshot
@@ -878,9 +883,54 @@ class TelemetryServer:
                 "clients": len(self.clients),
                 "tokenConfigured": bool(self._get_expected_token()),
                 "warmSnapshotReady": self._latest_snapshot is not None,
+                "filters": self._active_filters,
             },
             headers=headers,
         )
+
+    async def _handle_filter(self, request: web.Request) -> web.Response:
+        """POST /api/filter  — toggle a named dashboard view filter.
+        Body: {"filter": "remove_sd", "active": true|false}
+        Protected by the same bearer token as the WebSocket.
+        """
+        cors = {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+        }
+        if request.method == "OPTIONS":
+            return web.Response(status=204, headers=cors)
+        if not self._is_authorized(request):
+            return web.json_response({"error": "Unauthorized"}, status=401, headers=cors)
+        try:
+            body = await request.json()
+            fname = str(body.get("filter", "")).lower().strip()
+            active = bool(body.get("active", True))
+        except Exception:
+            return web.json_response({"error": "Invalid JSON body"}, status=400, headers=cors)
+
+        if fname not in self._active_filters and fname != "remove_sd":
+            return web.json_response({"error": f"Unknown filter: {fname}"}, status=400, headers=cors)
+
+        self._active_filters[fname] = active
+        logger.info(f"[Telemetry] Dashboard filter '{fname}' set to {active}")
+
+        # Push a filter_update frame to all connected clients immediately
+        frame = {
+            "type": "filter_update",
+            "filters": dict(self._active_filters),
+            "timestamp": int(time.time() * 1000),
+            "notification": {
+                "id": f"filter-{fname}-{int(time.time()*1000)}",
+                "kind": "filter",
+                "title": f"S&D {'Hidden' if active else 'Restored'}",
+                "message": "Supply & Demand data removed from view" if active else "Supply & Demand data restored to view",
+                "level": "info",
+                "ts": int(time.time() * 1000),
+            },
+        }
+        await self._broadcast_str(json.dumps(frame))
+        return web.json_response({"ok": True, "filters": self._active_filters}, headers=cors)
 
     async def _handle_ws(self, request: web.Request) -> web.StreamResponse:
         if not self._get_expected_token():
@@ -903,9 +953,11 @@ class TelemetryServer:
                 warm = dict(self._latest_snapshot)
                 warm["logs"] = list(self.log_handler.buffer)
                 warm["timestamp"] = int(time.time() * 1000)
+                warm["filters"] = dict(self._active_filters)
                 await ws.send_json(warm)
             else:
                 fresh = await asyncio.to_thread(self._collect_snapshot_sync, False)
+                fresh["filters"] = dict(self._active_filters)
                 await ws.send_json(fresh)
 
             async for msg in ws:
@@ -968,6 +1020,8 @@ class TelemetryServer:
         app.router.add_get("/", self._handle_health)
         app.router.add_get("/health", self._handle_health)
         app.router.add_get("/ws/live", self._handle_ws)
+        app.router.add_post("/api/filter", self._handle_filter)
+        app.router.add_route("OPTIONS", "/api/filter", self._handle_filter)
 
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()

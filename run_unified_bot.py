@@ -275,6 +275,7 @@ async def main():
         tg_bot=tg_bot,
         account_type=args.account,
     )
+    tg_bot.telemetry_server = telemetry_server
 
     # 11. Start Concurrent Execution
     logger.info("=" * 65)

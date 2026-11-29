@@ -656,6 +656,70 @@ class TelegramTradingBot:
             reply_markup=persistent_reply_keyboard()
         )
 
+    async def cmd_remove_sd(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Toggle the S&D (Supply & Demand) filter on the live dashboard.
+        /remove_SD  — hides all S&D trades/positions from the dashboard view
+        /remove_SD off — restores S&D data
+        """
+        if not self.is_admin(update.effective_user.id):
+            return
+
+        # Determine desired state: toggle by default, or explicit on/off arg
+        args = context.args or []
+        current = bool(telemetry._active_filters.get("remove_sd", False))
+        if args:
+            arg = args[0].lower()
+            if arg in ("off", "0", "false", "restore", "show"):
+                active = False
+            elif arg in ("on", "1", "true", "hide", "remove"):
+                active = True
+            else:
+                active = not current
+        else:
+            active = not current
+
+        telemetry = getattr(self, "telemetry_server", None)
+        if telemetry is None:
+            await update.message.reply_text(
+                "⚠️ Telemetry server not attached — filter cannot be applied.",
+                reply_markup=persistent_reply_keyboard()
+            )
+            return
+
+        telemetry._active_filters["remove_sd"] = active
+        logger.info(f"[Dashboard] S&D filter set to remove_sd={active} via Telegram")
+
+        # Push filter_update frame to all connected dashboard clients
+        import json, time as _time
+        frame = {
+            "type": "filter_update",
+            "filters": dict(telemetry._active_filters),
+            "timestamp": int(_time.time() * 1000),
+            "notification": {
+                "id": f"filter-remove_sd-{int(_time.time()*1000)}",
+                "kind": "filter",
+                "title": "S&D Hidden from Dashboard" if active else "S&D Restored to Dashboard",
+                "message": "Supply & Demand trades and PnL removed from all views" if active else "Supply & Demand data restored to dashboard",
+                "level": "warn" if active else "success",
+                "ts": int(_time.time() * 1000),
+            },
+        }
+        import asyncio as _asyncio
+        if telemetry._loop and telemetry.clients:
+            telemetry._loop.call_soon_threadsafe(
+                lambda: _asyncio.create_task(telemetry._broadcast_str(json.dumps(frame)))
+            )
+
+        status_emoji = "🚫" if active else "✅"
+        status_text = "hidden from" if active else "restored to"
+        await update.message.reply_text(
+            f"{status_emoji} *Supply & Demand {status_text} dashboard*\n\n"
+            f"All S&D trades, positions and PnL are now {'excluded from' if active else 'included in'} the live view.\n"
+            f"Toggle back with `/remove_SD {'off' if active else ''}` to {'restore' if active else 'hide again'}.",
+            parse_mode="Markdown",
+            reply_markup=persistent_reply_keyboard()
+        )
+
     async def cmd_channels(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self.is_admin(update.effective_user.id):
             return
@@ -3230,6 +3294,10 @@ class TelegramTradingBot:
         self.app.add_handler(CommandHandler("set_account", self.cmd_account))
         self.app.add_handler(CommandHandler("pause", self.cmd_pause))
         self.app.add_handler(CommandHandler("resume", self.cmd_resume))
+        self.app.add_handler(CommandHandler("remove_SD", self.cmd_remove_sd))
+        self.app.add_handler(CommandHandler("remove_sd", self.cmd_remove_sd))
+        self.app.add_handler(CommandHandler("show_SD", self.cmd_remove_sd))
+        self.app.add_handler(CommandHandler("show_sd", self.cmd_remove_sd))
         self.app.add_handler(CommandHandler("prop", self.cmd_prop))
         self.app.add_handler(CommandHandler("propfirm", self.cmd_prop))
         self.app.add_handler(CommandHandler("prop_reset", self.cmd_prop_reset))

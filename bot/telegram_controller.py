@@ -664,6 +664,14 @@ class TelegramTradingBot:
         if not self.is_admin(update.effective_user.id):
             return
 
+        telemetry = getattr(self, "telemetry_server", None)
+        if telemetry is None:
+            await update.message.reply_text(
+                "⚠️ Telemetry server not attached — filter cannot be applied.",
+                reply_markup=persistent_reply_keyboard()
+            )
+            return
+
         # Determine desired state: toggle by default, or explicit on/off arg
         args = context.args or []
         current = bool(telemetry._active_filters.get("remove_sd", False))
@@ -677,14 +685,6 @@ class TelegramTradingBot:
                 active = not current
         else:
             active = not current
-
-        telemetry = getattr(self, "telemetry_server", None)
-        if telemetry is None:
-            await update.message.reply_text(
-                "⚠️ Telemetry server not attached — filter cannot be applied.",
-                reply_markup=persistent_reply_keyboard()
-            )
-            return
 
         telemetry._active_filters["remove_sd"] = active
         logger.info(f"[Dashboard] S&D filter set to remove_sd={active} via Telegram")

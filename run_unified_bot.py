@@ -153,6 +153,7 @@ async def main():
         tp_target=args.gold_pips_tp
     )
     gold_pips.set_balance(fx_bid, args.account)
+    gold_pips.is_enabled = False
 
     gsociety = GSocietyCopier(
         mcp_client=forex_mcp,
@@ -160,6 +161,7 @@ async def main():
         leverage=args.leverage
     )
     gsociety.set_balance(fx_bid, args.account)
+    gsociety.is_enabled = False
 
     kingmahn = KingmahnCopier(
         mcp_client=forex_mcp,
@@ -167,6 +169,7 @@ async def main():
         leverage=args.leverage
     )
     kingmahn.set_balance(fx_bid, args.account)
+    kingmahn.is_enabled = False
 
     polycarp = PolycarpCopier(
         blitz_mcp=blitz_mcp,
@@ -175,6 +178,7 @@ async def main():
         enabled=args.enable_polycarp
     )
     polycarp.set_balance(blitz_bid, args.account)
+    polycarp.is_enabled = False
 
     # 4. Register in Channel Manager
     channel_mgr = ChannelManager(

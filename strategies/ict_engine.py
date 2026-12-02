@@ -376,6 +376,22 @@ class ICTStrategyEngine:
             logger.error(f"[ICTEngine] Error fetching candles for {symbol}: {e}")
             return None
 
+    def _passes_mtf_bias(self, symbol: str, side: str) -> bool:
+        """Verify 15M ICT setup aligns with H1/H4 higher-timeframe EMA structure."""
+        try:
+            from utils.mtf_confirmation import MTFConfirmation
+            asset_id = INSTRUMENT_PROFILES[symbol]["asset_id"]
+            mtf_checker = getattr(self, "mtf_confirmation", None) or MTFConfirmation()
+            is_aligned, mtf_reason, _ = mtf_checker.check_higher_timeframe_bias(
+                self.mcp, asset_id, side, symbol
+            )
+            if not is_aligned:
+                logger.warning(f"🚫 [ICTEngine] {symbol} {side} blocked by MTF trend filter: {mtf_reason}")
+                return False
+        except Exception as e:
+            logger.debug(f"[ICTEngine] MTF check exception (failing open): {e}")
+        return True
+
     async def scan_for_setups(self, symbol: str, df: pd.DataFrame):
         if not self.is_enabled or self.active_trades.get(symbol) or self.pending_fvgs.get(symbol):
             return
@@ -409,6 +425,8 @@ class ICTStrategyEngine:
         cisd_down = (closes[-2] < sweep_open_h) or (closes[-1] < sweep_open_h)
 
         if swept_h and has_bearish_fvg and disp_down and body_ok_down and cisd_down:
+            if not self._passes_mtf_bias(symbol, "SELL"):
+                return
             sweep_peak = max(highs[-3], highs[-2])
             sl = round(sweep_peak + sl_buffer, digits)
             fvg_h = round(lows[-3], digits)
@@ -469,6 +487,8 @@ class ICTStrategyEngine:
         cisd_up = (closes[-2] > sweep_open_l) or (closes[-1] > sweep_open_l)
 
         if swept_l and has_bullish_fvg and disp_up and body_ok_up and cisd_up:
+            if not self._passes_mtf_bias(symbol, "BUY"):
+                return
             sweep_trough = min(lows[-3], lows[-2])
             sl = round(sweep_trough - sl_buffer, digits)
             fvg_l = round(highs[-3], digits)

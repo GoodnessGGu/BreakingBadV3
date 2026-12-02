@@ -350,8 +350,9 @@ class CRTStrategyEngine:
         except Exception as e:
             logger.debug(f"[CRTEngine] H1 candle fetch error for {symbol}: {e}")
             raw_h1 = None
-        h1_trend_up = True
-        h1_trend_down = True
+        # Fail closed if H1 candles are unavailable (prevents blind counter-trend entries on rate limits)
+        h1_trend_up = False
+        h1_trend_down = False
         df_h1 = None
         if raw_h1 and len(raw_h1) >= 15:
             df_h1 = pd.DataFrame([{

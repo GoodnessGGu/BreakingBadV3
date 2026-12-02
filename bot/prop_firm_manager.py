@@ -40,7 +40,7 @@ class PropFirmGuardian:
         self.max_open_positions = 2
 
         # State attributes
-        self.is_enabled: bool = False
+        self.is_enabled: bool = True
         self.current_balance: float = self.initial_capital
         self.daily_start_balance: float = self.initial_capital
         self.daily_pnl: float = 0.0

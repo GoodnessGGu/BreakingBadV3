@@ -140,25 +140,33 @@ class CallistoCopier(BaseCopier):
 
         for tf in [60, 120, 300]:
             try:
-                candles = self.mcp.get_candles(asset_id=GOLD_ASSET_ID, size=tf, count=3)
-                if not candles or len(candles) < 2:
+                candles = self.mcp.get_candles(asset_id=GOLD_ASSET_ID, size=tf, count=4)
+                if not candles or len(candles) < 3:
                     continue
-                last = candles[-1]
+                # Use completed candle [-2] (not forming [-1]) and prior candle [-3] for CISD confirmation
+                last = candles[-2]
+                prev = candles[-3]
                 op  = float(last.get("open",  0.0))
                 cl  = float(last.get("close", 0.0))
                 hi  = float(last.get("max",   0.0))
                 lo  = float(last.get("min",   0.0))
+                prev_op = float(prev.get("open",  0.0))
+                prev_cl = float(prev.get("close", 0.0))
                 body = abs(cl - op)
 
                 if side == "BUY":
                     in_zone = lo <= zhi and cl >= zlo
+                    # True CISD: closed bullish candle displaces above prior bearish candle's Open (or strong continuation above prior close)
+                    cisd_ok = (prev_cl < prev_op and cl > prev_op) or (prev_cl >= prev_op and cl > prev_cl)
                     bullish = cl > op and body >= 0.4 and cl >= (hi - body * 0.35)
-                    if in_zone and bullish:
+                    if in_zone and bullish and cisd_ok:
                         return {"confirmed": True, "tf": tf, "candle_close": cl, "candle_low": lo}
                 elif side == "SELL":
                     in_zone = hi >= zlo and cl <= zhi
+                    # True CISD: closed bearish candle displaces below prior bullish candle's Open (or strong continuation below prior close)
+                    cisd_ok = (prev_cl > prev_op and cl < prev_op) or (prev_cl <= prev_op and cl < prev_cl)
                     bearish = cl < op and body >= 0.4 and cl <= (lo + body * 0.35)
-                    if in_zone and bearish:
+                    if in_zone and bearish and cisd_ok:
                         return {"confirmed": True, "tf": tf, "candle_close": cl, "candle_high": hi}
             except Exception as e:
                 logger.warning(f"[Callisto] Error checking {tf}s candle for {side}: {e}")

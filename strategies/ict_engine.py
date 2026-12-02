@@ -395,6 +395,11 @@ class ICTStrategyEngine:
     async def scan_for_setups(self, symbol: str, df: pd.DataFrame):
         if not self.is_enabled or self.active_trades.get(symbol) or self.pending_fvgs.get(symbol):
             return
+        if len(df) < 16:
+            return
+
+        # Exclude the live forming candle (iloc[-1]) so FVG 3rd-candle & CISD are confirmed on closed 15M bars
+        closed_df = df.iloc[:-1]
 
         profile = INSTRUMENT_PROFILES[symbol]
         sl_buffer = profile["sl_buffer"]
@@ -403,10 +408,10 @@ class ICTStrategyEngine:
         body_ratio_req = profile.get("body_ratio_req", 0.50)
         digits = profile["digits"]
 
-        highs = df['High'].values
-        lows = df['Low'].values
-        closes = df['Close'].values
-        opens = df['Open'].values
+        highs = closed_df['High'].values
+        lows = closed_df['Low'].values
+        closes = closed_df['Close'].values
+        opens = closed_df['Open'].values
 
         recent_high = max(highs[-25:-5])
         recent_low = min(lows[-25:-5])

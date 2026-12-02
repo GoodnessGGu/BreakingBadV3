@@ -82,7 +82,8 @@ class TelegramTradingBot:
                  straddle_engine: Optional[NewsStraddleEngine] = None,
                  crt_engine: Optional[CRTStrategyEngine] = None,
                  snd_engine: Optional[SNDStrategyEngine] = None,
-                 trendline_engine: Optional[TrendlineStrategyEngine] = None):
+                 trendline_engine: Optional[TrendlineStrategyEngine] = None,
+                 gushtec_engine: Any = None):
         self.token = token
         self.admin_id = int(admin_id)
         self.channel_mgr = channel_mgr
@@ -131,6 +132,9 @@ class TelegramTradingBot:
             leverage=leverage
         )
         self.trendline_engine.set_notification_callback(self.broadcast_alert)
+        self.gushtec_engine = gushtec_engine
+        if self.gushtec_engine and hasattr(self.gushtec_engine, "set_notification_callback"):
+            self.gushtec_engine.set_notification_callback(self.broadcast_alert)
 
         self.account_type = "training"
         self.lots = float(lots)
@@ -168,6 +172,8 @@ class TelegramTradingBot:
             self.snd_engine.prop_guardian = self.prop_guardian
         if hasattr(self.trendline_engine, "prop_guardian"):
             self.trendline_engine.prop_guardian = self.prop_guardian
+        if self.gushtec_engine and hasattr(self.gushtec_engine, "prop_guardian"):
+            self.gushtec_engine.prop_guardian = self.prop_guardian
         if hasattr(self.straddle_engine, "prop_guardian"):
             self.straddle_engine.prop_guardian = self.prop_guardian
         if hasattr(self.channel_mgr, "copiers"):
@@ -1816,6 +1822,34 @@ class TelegramTradingBot:
             parse_mode="Markdown"
         )
 
+    async def cmd_gushtec(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self.is_admin(update.effective_user.id):
+            return
+        if not self.gushtec_engine:
+            await update.message.reply_text("⚠️ Gushtec Gold engine not initialized.")
+            return
+        args = context.args or []
+        if args and args[0].lower() in ("on", "off", "toggle"):
+            if args[0].lower() == "on":
+                self.gushtec_engine.is_enabled = True
+            elif args[0].lower() == "off":
+                self.gushtec_engine.is_enabled = False
+            else:
+                self.gushtec_engine.toggle()
+        st = self.gushtec_engine.get_status()
+        state_str = "🟢 ENABLED" if st["enabled"] else "🔴 DISABLED"
+        await update.message.reply_text(
+            f"🥇 *Gushtec Gold Engine (15M FVG + Rejection)*\n"
+            f"Status: {state_str}\n"
+            f"• RR Ratio: `1:{st['rr_ratio']:.1f}`\n"
+            f"• FVG Threshold: `{st['fvg_threshold']}`\n"
+            f"• Bull FVG: `{st['bull_fvg']}`\n"
+            f"• Bear FVG: `{st['bear_fvg']}`\n\n"
+            f"Use `/gushtec on` or `/gushtec off` to control.",
+            parse_mode="Markdown",
+            reply_markup=persistent_reply_keyboard()
+        )
+
     async def cmd_mission(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
         if not user:
@@ -3269,6 +3303,7 @@ class TelegramTradingBot:
         self.app.add_handler(CommandHandler("supplydemand", self.cmd_snd))
         self.app.add_handler(CommandHandler("trendline", self.cmd_trendline))
         self.app.add_handler(CommandHandler("trendlines", self.cmd_trendline))
+        self.app.add_handler(CommandHandler("gushtec", self.cmd_gushtec))
         self.app.add_handler(CommandHandler("tl", self.cmd_trendline))
         self.app.add_handler(CommandHandler("mission", self.cmd_mission))
         self.app.add_handler(CommandHandler("strategies", self.cmd_mission))
@@ -3338,6 +3373,9 @@ class TelegramTradingBot:
             self.snd_engine.set_notification_callback(self.broadcast_alert)
         if self.trendline_engine:
             self.trendline_engine.set_notification_callback(self.broadcast_alert)
+        self.gushtec_engine = gushtec_engine
+        if self.gushtec_engine and hasattr(self.gushtec_engine, "set_notification_callback"):
+            self.gushtec_engine.set_notification_callback(self.broadcast_alert)
 
     async def start(self):
         await self.initialize()

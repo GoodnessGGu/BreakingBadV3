@@ -128,6 +128,8 @@ def _calculate_pips(symbol: str, open_px: float, cur_px: float, side: str) -> fl
 
 def _normalize_engine_code(raw_strategy: str) -> str:
     s = (raw_strategy or "").upper()
+    if "GUSHTEC" in s:
+        return "GUSHTEC"
     if "TREND" in s or s == "TL":
         return "TREND"
     if "ICT" in s or "STRADDLE" in s:
@@ -191,6 +193,7 @@ class TelemetryServer:
         crt_engine: Any = None,
         snd_engine: Any = None,
         trendline_engine: Any = None,
+        gushtec_engine: Any = None,
         tg_bot: Any = None,
         account_type: str = "training",
     ):
@@ -200,6 +203,7 @@ class TelemetryServer:
         self.crt_engine = crt_engine
         self.snd_engine = snd_engine
         self.trendline_engine = trendline_engine
+        self.gushtec_engine = gushtec_engine
         self.tg_bot = tg_bot
         self.account_type = account_type
 
@@ -356,6 +360,7 @@ class TelemetryServer:
         trend_active = bool(self.trendline_engine and getattr(self.trendline_engine, "is_enabled", False))
         snd_active = bool(self.snd_engine and getattr(self.snd_engine, "is_enabled", False))
         crt_active = bool(self.crt_engine and getattr(self.crt_engine, "is_enabled", False))
+        gushtec_active = bool(self.gushtec_engine and getattr(self.gushtec_engine, "is_enabled", False))
         vip_active = bool(self.channel_mgr and getattr(self.channel_mgr, "is_running", False))
 
         open_by_eng: Dict[str, int] = {}
@@ -401,6 +406,14 @@ class TelemetryServer:
                 "status": "ACTIVE" if open_by_eng.get("S&D", 0) > 0 else ("SCANNING" if snd_active else "IDLE"),
                 "subModel": f"Supply/Demand Imbalances ({snd_syms or 'FX'})",
                 "confidence": 81 if snd_active else 0,
+            },
+            {
+                "id": "gushtec",
+                "code": "GUSHTEC",
+                "name": "Gushtec Gold",
+                "status": "ACTIVE" if open_by_eng.get("GUSHTEC", 0) > 0 else ("SCANNING" if gushtec_active else "IDLE"),
+                "subModel": "15M FVG + Rejection (XAUUSD)",
+                "confidence": 85 if gushtec_active else 0,
             },
             {
                 "id": "vip",

@@ -40,6 +40,7 @@ from strategies.news_straddle_engine import NewsStraddleEngine
 from strategies.crt_engine import CRTStrategyEngine
 from strategies.snd_engine import SNDStrategyEngine
 from strategies.trendline_engine import TrendlineStrategyEngine
+from strategies.gushtec_engine import GushtecGoldEngine
 from bot.telegram_controller import TelegramTradingBot
 from bot.telemetry_server import TelemetryServer
 
@@ -230,6 +231,18 @@ async def main():
     if not args.enable_trendline:
         trendline_engine.is_enabled = False
 
+    # 8b. Create Gushtec Gold Strategy Engine (15M FVG + Rejection Close, 1:2 RR)
+    gushtec_engine = GushtecGoldEngine(
+        mcp_client=forex_mcp,
+        account_type=args.account,
+        lots=args.lots,
+        leverage=args.leverage,
+        rr_ratio=2.0,
+        fvg_threshold=0.0,
+        enabled=True,
+    )
+    gushtec_engine.set_balance(fx_bid, args.account)
+
     # 9. Create Telegram Bot Controller
     tg_bot = TelegramTradingBot(
         token=token,
@@ -243,7 +256,8 @@ async def main():
         blitz_stake=args.blitz_stake,
         crt_engine=crt_engine,
         snd_engine=snd_engine,
-        trendline_engine=trendline_engine
+        trendline_engine=trendline_engine,
+        gushtec_engine=gushtec_engine,
     )
     tg_bot.account_type = args.account
     if tg_bot.straddle_engine:
@@ -260,6 +274,8 @@ async def main():
     snd_engine.set_photo_notification_callback(tg_bot.broadcast_photo)
     trendline_engine.set_notification_callback(tg_bot.broadcast_alert)
     trendline_engine.set_photo_notification_callback(tg_bot.broadcast_photo)
+    gushtec_engine.set_notification_callback(tg_bot.broadcast_alert)
+    gushtec_engine.set_photo_notification_callback(tg_bot.broadcast_photo)
     if tg_bot.straddle_engine:
         tg_bot.straddle_engine.set_notification_callback(tg_bot.broadcast_alert)
         tg_bot.straddle_engine.set_photo_notification_callback(tg_bot.broadcast_photo)
@@ -272,6 +288,7 @@ async def main():
         crt_engine=crt_engine,
         snd_engine=snd_engine,
         trendline_engine=trendline_engine,
+        gushtec_engine=gushtec_engine,
         tg_bot=tg_bot,
         account_type=args.account,
     )
@@ -290,6 +307,7 @@ async def main():
             crt_engine.run_loop(),
             snd_engine.run_loop(),
             trendline_engine.run_loop(),
+            gushtec_engine.run_loop(),
             telemetry_server.start(),
         )
     except (asyncio.CancelledError, KeyboardInterrupt):

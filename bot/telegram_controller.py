@@ -3373,7 +3373,6 @@ class TelegramTradingBot:
             self.snd_engine.set_notification_callback(self.broadcast_alert)
         if self.trendline_engine:
             self.trendline_engine.set_notification_callback(self.broadcast_alert)
-        self.gushtec_engine = gushtec_engine
         if self.gushtec_engine and hasattr(self.gushtec_engine, "set_notification_callback"):
             self.gushtec_engine.set_notification_callback(self.broadcast_alert)
 

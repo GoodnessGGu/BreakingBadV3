@@ -116,7 +116,7 @@ class GushtecGoldEngine:
             return None
         df = pd.DataFrame([
             {
-                "Time": str(c.get("from_time") or c.get("from") or c.get("at") or ""),
+                "Time": str(c.get("from_time") or c.get("from") or c.get("time") or c.get("to") or c.get("at") or ""),
                 "Open": float(c.get("open") or 0.0),
                 "High": float(c.get("max") or c.get("high") or 0.0),
                 "Low": float(c.get("min") or c.get("low") or 0.0),
@@ -177,9 +177,9 @@ class GushtecGoldEngine:
         bar = df.iloc[-2]
         prev = df.iloc[-3]
         bar_time = str(bar["Time"])
-        if bar_time == self.last_evaluated_bar:
+        if bar_time and bar_time == self.last_evaluated_bar:
             return
-        self.last_evaluated_bar = bar_time
+        self.last_evaluated_bar = bar_time or None
 
         # Maintain rolling FVG state on each newly closed 15M bar
         if self.bull_top is None and self.bear_top is None:
@@ -246,6 +246,10 @@ class GushtecGoldEngine:
         if self.bear_top is not None and bar_h > self.bear_top:
             self.bear_top = None
             self.bear_bot = None
+
+        bull_str = f"{self.bull_bot:.2f}-{self.bull_top:.2f}" if self.bull_top is not None else "None"
+        bear_str = f"{self.bear_bot:.2f}-{self.bear_top:.2f}" if self.bear_top is not None else "None"
+        logger.info(f"🥇 [GushtecEngine] 15M Close {bar_c:.2f} | Bull FVG: {bull_str} | Bear FVG: {bear_str}")
 
     async def _execute_trade(self, side: str, entry: float, sl: float, tp: float):
         trade_lots = self.lots
@@ -367,4 +371,4 @@ class GushtecGoldEngine:
                 await self._evaluate_cycle()
             except Exception as e:
                 logger.error(f"[GushtecEngine] Loop error: {e}")
-            await asyncio.sleep(20)
+            await asyncio.sleep(45)

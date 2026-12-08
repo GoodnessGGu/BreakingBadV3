@@ -207,8 +207,8 @@ class ICTStrategyEngine:
         self.is_enabled = enabled
         self.use_hybrid_trailing = use_hybrid_trailing
 
-        # Multi-asset state: Defaults to Gold (XAUUSD) and Silver (XAGUSD) active
-        self.enabled_symbols: Set[str] = {"XAUUSD", "XAGUSD"}
+        # Multi-asset state: Dedicated to Gold (XAUUSD); Silver (XAGUSD) disabled due to margin_erase
+        self.enabled_symbols: Set[str] = {"XAUUSD"}
         if symbol:
             sym_clean = symbol.upper().replace("/", "").replace("-", "")
             if sym_clean in INSTRUMENT_PROFILES:

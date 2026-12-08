@@ -7,6 +7,8 @@ Provides news-shield protection to avoid high-slippage executions.
 """
 
 import os
+import re
+import json
 import time
 import logging
 import asyncio
@@ -17,6 +19,7 @@ import httpx
 logger = logging.getLogger("NewsEngine")
 
 CALENDAR_FEED_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+SENT_ALERTS_CACHE_FILE = "news_alerts_sent.json"
 
 COUNTRY_FLAGS = {
     "USD": "🇺🇸",
@@ -49,9 +52,72 @@ class EconomicNewsEngine:
         self.events: List[Dict[str, Any]] = []
         self.last_fetch_time: float = 0.0
         self.fetch_interval_secs: float = 3600.0 * 3.0  # Refresh every 3 hours
-        self.triggered_alerts: Set[str] = set()
+        self.triggered_alerts: Dict[str, float] = self._load_sent_alerts()
+        self._alert_lock = asyncio.Lock()
         self.is_running: bool = False
         self.is_shield_enabled: bool = True
+
+    @staticmethod
+    def _canonical_event_id(country: str, title: str, dt_utc: datetime) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "", (title or "").lower())
+        return f"{country}_{slug}_{dt_utc.strftime('%Y%m%d%H%M')}"
+
+    @staticmethod
+    def _load_sent_alerts() -> Dict[str, float]:
+        if not os.path.exists(SENT_ALERTS_CACHE_FILE):
+            return {}
+        try:
+            with open(SENT_ALERTS_CACHE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            cutoff = time.time() - (7 * 86400)
+            if isinstance(data, dict):
+                return {k: float(v) for k, v in data.items() if float(v) >= cutoff}
+        except Exception:
+            pass
+        return {}
+
+    def _save_sent_alerts(self):
+        try:
+            cutoff = time.time() - (7 * 86400)
+            pruned = {k: v for k, v in self.triggered_alerts.items() if v >= cutoff}
+            self.triggered_alerts = pruned
+            with open(SENT_ALERTS_CACHE_FILE, "w", encoding="utf-8") as f:
+                json.dump(pruned, f)
+        except Exception:
+            pass
+
+    def _parse_raw_events(self, raw_events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        parsed: List[Dict[str, Any]] = []
+        seen_ids: Set[str] = set()
+        for item in raw_events:
+            impact = item.get("impact", "Low")
+            if impact not in ["High", "Medium"]:
+                continue
+            date_str = item.get("date", "")
+            try:
+                event_dt = datetime.fromisoformat(date_str)
+                event_dt_utc = event_dt.astimezone(timezone.utc)
+            except Exception:
+                continue
+            country = str(item.get("country", "USD")).upper()
+            title = str(item.get("title", "Economic Event")).strip()
+            eid = self._canonical_event_id(country, title, event_dt_utc)
+            if eid in seen_ids:
+                continue
+            seen_ids.add(eid)
+            parsed.append({
+                "title": title,
+                "country": country,
+                "flag": COUNTRY_FLAGS.get(country, "🌐"),
+                "impact": impact,
+                "forecast": item.get("forecast", "N/A") or "N/A",
+                "previous": item.get("previous", "N/A") or "N/A",
+                "dt_utc": event_dt_utc,
+                "raw_date": date_str,
+                "id": eid,
+            })
+        parsed.sort(key=lambda x: x["dt_utc"])
+        return parsed
 
     def set_broadcast_callback(self, func: Callable):
         self.broadcast_func = func
@@ -75,45 +141,15 @@ class EconomicNewsEngine:
                 resp = await client.get(CALENDAR_FEED_URL)
                 if resp.status_code == 200:
                     raw_events = resp.json()
-                    parsed = []
-                    for item in raw_events:
-                        impact = item.get("impact", "Low")
-                        if impact not in ["High", "Medium"]:
-                            continue
-
-                        # Parse ISO date string (e.g. 2026-09-21T11:00:00-04:00)
-                        date_str = item.get("date", "")
-                        try:
-                            # Handle ISO 8601 with timezone offset
-                            event_dt = datetime.fromisoformat(date_str)
-                            # Convert to UTC
-                            event_dt_utc = event_dt.astimezone(timezone.utc)
-                        except Exception:
-                            continue
-
-                        country = str(item.get("country", "USD")).upper()
-                        parsed.append({
-                            "title": item.get("title", "Economic Event"),
-                            "country": country,
-                            "flag": COUNTRY_FLAGS.get(country, "🌐"),
-                            "impact": impact,
-                            "forecast": item.get("forecast", "N/A"),
-                            "previous": item.get("previous", "N/A"),
-                            "dt_utc": event_dt_utc,
-                            "raw_date": date_str,
-                            "id": f"{country}_{item.get('title')}_{event_dt_utc.strftime('%Y%m%d%H%M')}"
-                        })
+                    parsed = self._parse_raw_events(raw_events)
 
                     # Save to local cache file for resilient offline / rate-limit fallback
                     try:
-                        import json
                         with open("ff_calendar_cache.json", "w", encoding="utf-8") as f:
                             json.dump(raw_events, f)
                     except Exception as ce:
                         logger.debug(f"[NewsEngine] Error writing calendar cache: {ce}")
 
-                    # Sort by upcoming time
-                    parsed.sort(key=lambda x: x["dt_utc"])
                     self.events = parsed
                     self.last_fetch_time = now_ts
                     self._ensure_first_friday_nfp()
@@ -168,31 +204,7 @@ class EconomicNewsEngine:
             with open("ff_calendar_cache.json", "r", encoding="utf-8") as f:
                 raw_events = json.load(f)
 
-            parsed = []
-            for item in raw_events:
-                impact = item.get("impact", "Low")
-                if impact not in ["High", "Medium"]:
-                    continue
-                date_str = item.get("date", "")
-                try:
-                    event_dt = datetime.fromisoformat(date_str)
-                    event_dt_utc = event_dt.astimezone(timezone.utc)
-                except Exception:
-                    continue
-                country = str(item.get("country", "USD")).upper()
-                parsed.append({
-                    "title": item.get("title", "Economic Event"),
-                    "country": country,
-                    "flag": COUNTRY_FLAGS.get(country, "🌐"),
-                    "impact": impact,
-                    "forecast": item.get("forecast", "N/A"),
-                    "previous": item.get("previous", "N/A"),
-                    "dt_utc": event_dt_utc,
-                    "raw_date": date_str,
-                    "id": f"{country}_{item.get('title')}_{event_dt_utc.strftime('%Y%m%d%H%M')}"
-                })
-            parsed.sort(key=lambda x: x["dt_utc"])
-            self.events = parsed
+            self.events = self._parse_raw_events(raw_events)
             self.last_fetch_time = now_ts
             self._ensure_first_friday_nfp()
             logger.info(f"📁 [NewsEngine] Loaded {len(self.events)} events from local cache.")
@@ -226,45 +238,44 @@ class EconomicNewsEngine:
         display_events = todays if len(todays) > 0 else upcoming_24h[:6]
 
         if not display_events:
-            event_lines = "  _No High or Medium impact economic events scheduled for today._\n  _Clean market conditions for technical / ICT trading!_"
+            event_lines = "  _No High or Medium impact economic events scheduled for today._\n  _Clean market conditions for technical / ICT trading._"
         else:
             lines = []
             for e in display_events:
                 dt = e["dt_utc"]
                 local_h = (dt.hour + 1) % 24
-                time_str = f"{dt.strftime('%H:%M UTC')} / {local_h:02d}:{dt.minute:02d} WAT"
+                time_str = f"{dt.strftime('%H:%M UTC')} · {local_h:02d}:{dt.minute:02d} WAT"
                 diff_mins = int((dt - now_utc).total_seconds() / 60.0)
 
                 if diff_mins < -60:
-                    status_tag = "✅ _Completed_"
+                    status_tag = "✅ Done"
                 elif -60 <= diff_mins <= 0:
-                    status_tag = "🔥 _Released Just Now_"
+                    status_tag = "🔥 Live"
                 elif 0 < diff_mins <= 60:
-                    status_tag = f"⏳ **In {diff_mins} mins**"
+                    status_tag = f"⏳ {diff_mins}m"
                 else:
                     hrs = diff_mins // 60
                     mins = diff_mins % 60
-                    status_tag = f"⏰ In {hrs}h {mins}m"
+                    status_tag = f"🕒 {hrs}h {mins}m"
 
-                impact_icon = "🔴 **HIGH**" if e["impact"] == "High" else "🟠 **MED**"
-                prev_txt = f"Prev: `{e['previous']}`" if e.get("previous") else ""
-                fc_txt = f"Forecast: `{e['forecast']}`" if e.get("forecast") else ""
-                stats_part = f" ({prev_txt} | {fc_txt})" if (prev_txt or fc_txt) else ""
+                impact_pill = "🔴 HIGH" if e["impact"] == "High" else "🟠 MED"
+                prev_txt = f"Prev `{e['previous']}`" if e.get("previous") else ""
+                fc_txt = f"Est `{e['forecast']}`" if e.get("forecast") else ""
+                stats_part = f"\n   `{prev_txt}`  |  `{fc_txt}`".replace("`Prev `", "Prev `").replace("`Est `", "Est `") if (prev_txt or fc_txt) else ""
 
                 lines.append(
-                    f"• {e['flag']} **{e['country']}** — **{e['title']}**\n"
-                    f"  {impact_icon} | 🕒 `{time_str}` | {status_tag}{stats_part}"
+                    f"{e['flag']} **{e['country']} · {e['title']}**\n"
+                    f"   {impact_pill}  ·  `{time_str}`  ·  {status_tag}{stats_part}"
                 )
             event_lines = "\n\n".join(lines)
 
         card = (
-            f"📰 **Global Economic Calendar**\n\n"
-            f"🕒 **Current Time**: `{now_str}`\n\n"
-            f"🚨 **Key Scheduled Releases**:\n"
-            f"{event_lines}\n\n"
-            f"💡 **Trading Advisory**:\n"
-            f"• 🔴 **Red Folder releases** (CPI, NFP, FOMC) cause severe spread widening (20¢–$3.00 on Gold).\n"
-            f"• Bot will broadcast 15-minute advance warnings before high-impact events."
+            f"📰 **ECONOMIC CALENDAR**\n"
+            f"`{now_str}`\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"{event_lines}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🛡 **News Shield:** `{'ACTIVE' if self.is_shield_enabled else 'OFF'}` · 15m advance alerts enabled"
         )
         return card
 
@@ -298,57 +309,87 @@ class EconomicNewsEngine:
         return False
 
     async def check_and_send_alerts(self):
-        """Checks for events occurring in ~15 minutes and fires notifications."""
-        now_utc = datetime.now(timezone.utc)
+        """Checks for upcoming/live events and sends deduplicated, grouped alert cards."""
+        async with self._alert_lock:
+            now_utc = datetime.now(timezone.utc)
+            now_ts = time.time()
+            dirty = False
 
-        for e in self.events:
-            if e["impact"] not in ["High", "Medium"]:
-                continue
+            # Group events by (country, minute) so simultaneous releases fire 1 clean card
+            groups_15m: Dict[str, List[Dict[str, Any]]] = {}
+            groups_now: Dict[str, List[Dict[str, Any]]] = {}
 
-            event_id = e["id"]
-            dt = e["dt_utc"]
-            diff_secs = (dt - now_utc).total_seconds()
-            diff_mins = diff_secs / 60.0
+            for e in self.events:
+                if e["impact"] not in ["High", "Medium"]:
+                    continue
+                dt = e["dt_utc"]
+                diff_mins = (dt - now_utc).total_seconds() / 60.0
+                gkey = f"{e['country']}_{dt.strftime('%Y%m%d%H%M')}"
 
-            # 1. 15-Minute Advance Warning (between 13 and 16 minutes prior)
-            alert_15m_key = f"{event_id}_15m"
-            if 13.0 <= diff_mins <= 16.0 and alert_15m_key not in self.triggered_alerts:
-                self.triggered_alerts.add(alert_15m_key)
+                if 13.5 <= diff_mins <= 15.5:
+                    if f"{gkey}_15m" not in self.triggered_alerts and f"{e['id']}_15m" not in self.triggered_alerts:
+                        groups_15m.setdefault(gkey, []).append(e)
+                if -0.5 <= diff_mins <= 1.2:
+                    if f"{gkey}_now" not in self.triggered_alerts and f"{e['id']}_now" not in self.triggered_alerts:
+                        groups_now.setdefault(gkey, []).append(e)
+
+            for gkey, items in groups_15m.items():
+                self.triggered_alerts[f"{gkey}_15m"] = now_ts
+                for e in items:
+                    self.triggered_alerts[f"{e['id']}_15m"] = now_ts
+                dirty = True
+
+                lead = items[0]
+                dt = lead["dt_utc"]
                 local_h = (dt.hour + 1) % 24
-                time_str = f"{dt.strftime('%H:%M UTC')} ({local_h:02d}:{dt.minute:02d} WAT)"
-                impacted = ", ".join(ASSET_IMPACT_MAP.get(e["country"], ["All Pairs"]))
+                time_str = f"{dt.strftime('%H:%M UTC')} · {local_h:02d}:{dt.minute:02d} WAT"
+                has_high = any(x["impact"] == "High" for x in items)
+                impact_badge = "🔴 HIGH IMPACT" if has_high else "🟠 MEDIUM IMPACT"
+                impacted = ", ".join(ASSET_IMPACT_MAP.get(lead["country"], ["All Pairs"]))
 
-                impact_badge = "HIGH IMPACT" if e["impact"] == "High" else "MEDIUM IMPACT"
-                badge = "🔴 CRITICAL / HIGH VOLATILITY" if e["impact"] == "High" else "🟠 MEDIUM VOLATILITY"
-
-                msg = (
-                    f"🚨 **[{impact_badge}] {e['country']} — {e['title']} in 15m**\n\n"
-                    f"📅 **Event**: {e['flag']} **{e['country']} — {e['title']}**\n"
-                    f"⏰ **Release Time**: `{time_str}` (In **15 mins**)\n"
-                    f"🔥 **Impact Rating**: {badge}\n\n"
-                    f"🎯 **Affected Assets**: `{impacted}`\n"
-                    f"📊 **Forecast**: `{e['forecast']}` | **Previous**: `{e['previous']}`\n\n"
-                    f"🛡 **Risk Advisory**:\n"
-                    f"• Spreads and slippage will spike during the release.\n"
-                    f"• Secure existing winning trades by locking Breakeven.\n"
-                    f"• Avoid placing new market orders immediately inside the release candle."
+                event_rows = "\n".join(
+                    f"• **{x['title']}**  (`Est {x['forecast']}` · `Prev {x['previous']}`)"
+                    for x in items
                 )
-                logger.info(f"📢 [NewsEngine] Sending 15m advance warning for: {e['title']}")
+                msg = (
+                    f"🚨 **NEWS ALERT · IN 15 MINS**\n"
+                    f"{lead['flag']} **{lead['country']}**  ·  {impact_badge}\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"{event_rows}\n\n"
+                    f"🕒 **Release:** `{time_str}`\n"
+                    f"🎯 **Exposed:** `{impacted}`\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"🛡 **Advisory:** Secure runners to BE · avoid market entries into the spike."
+                )
+                logger.info(f"📢 [NewsEngine] Sending grouped 15m warning for {gkey} ({len(items)} events)")
                 await self.notify(msg)
 
-            # 2. Event Release Flash (between -1 and 2 minutes after release)
-            alert_now_key = f"{event_id}_now"
-            if -1.0 <= diff_mins <= 2.0 and alert_now_key not in self.triggered_alerts:
-                self.triggered_alerts.add(alert_now_key)
-                msg = (
-                    f"⚡ **[NEWS RELEASED] {e['country']} — {e['title']}**\n\n"
-                    f"📅 **Event**: {e['flag']} **{e['country']} — {e['title']}**\n"
-                    f"🔥 **Impact**: {e['impact'].upper()}\n"
-                    f"📊 **Expected**: `{e['forecast']}` | **Prior**: `{e['previous']}`\n\n"
-                    f"🌊 Expect immediate volatility and liquidity expansion across markets."
+            for gkey, items in groups_now.items():
+                self.triggered_alerts[f"{gkey}_now"] = now_ts
+                for e in items:
+                    self.triggered_alerts[f"{e['id']}_now"] = now_ts
+                dirty = True
+
+                lead = items[0]
+                has_high = any(x["impact"] == "High" for x in items)
+                impact_badge = "🔴 HIGH IMPACT" if has_high else "🟠 MEDIUM IMPACT"
+                event_rows = "\n".join(
+                    f"• **{x['title']}**  (`Est {x['forecast']}` · `Prior {x['previous']}`)"
+                    for x in items
                 )
-                logger.info(f"📢 [NewsEngine] Sending release flash for: {e['title']}")
+                msg = (
+                    f"⚡ **NEWS RELEASED · LIVE**\n"
+                    f"{lead['flag']} **{lead['country']}**  ·  {impact_badge}\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"{event_rows}\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"🌊 Volatility & spread expansion active."
+                )
+                logger.info(f"📢 [NewsEngine] Sending grouped release flash for {gkey} ({len(items)} events)")
                 await self.notify(msg)
+
+            if dirty:
+                self._save_sent_alerts()
 
     async def run_loop(self):
         """Main background loop fetching calendar and checking alert schedules."""

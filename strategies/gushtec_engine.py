@@ -309,10 +309,11 @@ class GushtecGoldEngine:
             pass
 
         await self.notify_text(
-            f"🥇 **[GUSHTEC GOLD] {side} Executed**\n\n"
-            f"• Entry: `{entry:.2f}` (`{trade_lots:.2f}L`)\n"
-            f"• Stop Loss: `{sl:.2f}`\n"
-            f"• Take Profit: `{tp:.2f}` (1:{self.rr_ratio:.1f} RR)"
+            f"🥇 **GUSHTEC GOLD · {side} EXECUTED**\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"• **Entry:** `{entry:.2f}`  (`{trade_lots:.2f}L`)\n"
+            f"• **Stop Loss:** `{sl:.2f}`\n"
+            f"• **Take Profit:** `{tp:.2f}`  (`1:{self.rr_ratio:.1f} RR`)"
         )
 
     async def _manage_active_trade(self):

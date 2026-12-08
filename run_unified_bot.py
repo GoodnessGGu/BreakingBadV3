@@ -202,10 +202,10 @@ async def main():
     )
     ict_engine.set_balance(fx_bid, args.account)
 
-    # 6. Create CRT Strategy Engine (Dedicated to Forex Majors EURUSD, GBPUSD & Bitcoin)
+    # 6. Create CRT Strategy Engine (Dedicated to EURUSD — BTCUSD disabled due to high DD)
     crt_engine = CRTStrategyEngine(
         mcp_client=forex_mcp,
-        symbols=["EURUSD", "BTCUSD"],
+        symbols=["EURUSD"],
         account_type=args.account,
         lots=args.lots,
         leverage=args.leverage

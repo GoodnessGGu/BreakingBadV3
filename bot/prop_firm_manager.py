@@ -284,7 +284,7 @@ class PropFirmGuardian:
         elif sym in ("BTCUSD", "BITCOIN"):
             return max(0.001, min(2.0, round(raw_lots, 3)))
         elif sym in ("NAS100", "US100"):
-            return max(0.1, min(10.0, round(raw_lots, 2)))
+            return max(0.1, min(0.5, round(raw_lots, 2)))
         elif sym in ("XAGUSD", "SILVER"):
             return max(10.0, round(raw_lots, 1))
         else:

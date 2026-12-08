@@ -84,7 +84,7 @@ TRENDLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "sl_buffer": 15.0,
         "disp_min": 30.0,
         "digits": 2,
-        "default_lots": 1.0,
+        "default_lots": 0.4,
         "min_lots": 0.1,
         "rr_target": 2.5,
         "pivot_window": 5

@@ -147,20 +147,7 @@ class ChannelManager:
                 await asyncio.sleep(3)
                 if not self.client.is_connected():
                     try:
-                        try:
-            await self.client.connect()
-        except Exception as e:
-            logger.error(f"❌ [ChannelManager] Telethon connection failed (VIP copiers in standby): {e}")
-            if self.notify_cb:
-                try:
-                    await self.notify_cb(
-                        "⚠️ **VIP Copier Offline (`TELEGRAM_STRING_SESSION` invalid/duplicated)**\n"
-                        "Autonomous engines (ICT, Gushtec, Trendline, CRT) remain active. "
-                        "Regenerate `TELEGRAM_STRING_SESSION` to restore CallistoFx."
-                    )
-                except Exception:
-                    pass
-            return
+                        await self.client.connect()
                     except Exception as ce:
                         logger.error(f"Error reconnecting Telethon: {ce}")
 

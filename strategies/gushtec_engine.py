@@ -25,7 +25,7 @@ from bot.trade_ledger import TradeLedger
 
 logger = logging.getLogger("GushtecEngine")
 
-CANDLE_SIZE = 900  # 15 minutes
+CANDLE_SIZE = 300  # 5 minutes
 
 
 class GushtecGoldEngine:
@@ -249,7 +249,7 @@ class GushtecGoldEngine:
 
         bull_str = f"{self.bull_bot:.2f}-{self.bull_top:.2f}" if self.bull_top is not None else "None"
         bear_str = f"{self.bear_bot:.2f}-{self.bear_top:.2f}" if self.bear_top is not None else "None"
-        logger.info(f"🥇 [GushtecEngine] 15M Close {bar_c:.2f} | Bull FVG: {bull_str} | Bear FVG: {bear_str}")
+        logger.info(f"🥇 [GushtecEngine] 5M Close {bar_c:.2f} | Bull FVG: {bull_str} | Bear FVG: {bear_str}")
 
     async def _execute_trade(self, side: str, entry: float, sl: float, tp: float):
         trade_lots = self.lots
@@ -366,10 +366,10 @@ class GushtecGoldEngine:
         self.active_trade = None
 
     async def run_loop(self):
-        logger.info(f"🥇 [GushtecEngine] Activated on {self.symbol} (15M FVG + Rejection Close | 1:{self.rr_ratio:.1f} RR)")
+        logger.info(f"🥇 [GushtecEngine] Activated on {self.symbol} (5M FVG + Rejection Close | 1:{self.rr_ratio:.1f} RR)")
         while True:
             try:
                 await self._evaluate_cycle()
             except Exception as e:
                 logger.error(f"[GushtecEngine] Loop error: {e}")
-            await asyncio.sleep(45)
+            await asyncio.sleep(25)

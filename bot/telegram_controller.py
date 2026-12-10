@@ -1839,7 +1839,7 @@ class TelegramTradingBot:
         st = self.gushtec_engine.get_status()
         state_str = "🟢 ENABLED" if st["enabled"] else "🔴 DISABLED"
         await update.message.reply_text(
-            f"🥇 **GUSHTEC GOLD · STATUS**\n"
+            f"🥇 **GUSHTEC GOLD (5M) · STATUS**\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"• **Engine:** `{state_str}`\n"
             f"• **RR Target:** `1:{st['rr_ratio']:.1f}`  ·  `FVG ≥ {st['fvg_threshold']}`\n"

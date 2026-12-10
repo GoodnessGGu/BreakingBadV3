@@ -412,7 +412,7 @@ class TelemetryServer:
                 "code": "GUSHTEC",
                 "name": "Gushtec Gold",
                 "status": "ACTIVE" if open_by_eng.get("GUSHTEC", 0) > 0 else ("SCANNING" if gushtec_active else "IDLE"),
-                "subModel": "15M FVG + Rejection (XAUUSD)",
+                "subModel": "5M FVG + Rejection (XAUUSD)",
                 "confidence": 85 if gushtec_active else 0,
             },
             {

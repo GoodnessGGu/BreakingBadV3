@@ -98,7 +98,7 @@ async def main():
     parser.add_argument("--blitz-stake", type=float, default=float(os.getenv("BLITZ_STAKE", "2.0")))
     parser.add_argument("--enable-polycarp", action="store_true", default=os.getenv("ENABLE_POLYCARP", "false").lower() == "true")
     parser.add_argument("--enable-snd", action="store_true", default=os.getenv("ENABLE_SND", "false").lower() == "true")
-    parser.add_argument("--enable-trendline", action="store_true", default=os.getenv("ENABLE_TRENDLINE", "true").lower() == "true")
+    parser.add_argument("--enable-trendline", action="store_true", default=os.getenv("ENABLE_TRENDLINE", "false").lower() == "true")
     parser.add_argument("--trendline-symbol", default=os.getenv("TRENDLINE_SYMBOL", "XAUUSD"))
     parser.add_argument("--ict-symbol", default=os.getenv("ICT_SYMBOL", "XAUUSD"))
     parser.add_argument("--gold-pips-tp", type=int, default=int(os.getenv("GOLD_PIPS_TP", "2")), choices=[1, 2, 3])

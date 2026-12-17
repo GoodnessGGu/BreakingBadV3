@@ -39,6 +39,7 @@ INSTRUMENT_PROFILES = {
         "asset_id": 74,
         "instrument_id": "mcfd.74",
         "sl_buffer": 3.0,
+        "max_sl_dist": 12.0,
         "disp_threshold": 2.0,
         "min_fvg_gap": 0.3,
         "body_ratio_req": 0.50,
@@ -437,6 +438,10 @@ class ICTStrategyEngine:
             fvg_h = round(lows[-3], digits)
             fvg_l = round(highs[-1], digits)
             risk_dist = abs(sl - fvg_h)
+            max_sl = profile.get("max_sl_dist")
+            if max_sl and risk_dist > max_sl:
+                logger.info(f"🛡️ [ICTEngine] Skipped {symbol} SELL: SL dist {risk_dist:.2f} > max {max_sl:.2f}")
+                return
             tp = round(fvg_h - (risk_dist * self.rr_ratio), digits)
 
             logger.info("=" * 60)
@@ -499,6 +504,10 @@ class ICTStrategyEngine:
             fvg_l = round(highs[-3], digits)
             fvg_h = round(lows[-1], digits)
             risk_dist = abs(fvg_l - sl)
+            max_sl = profile.get("max_sl_dist")
+            if max_sl and risk_dist > max_sl:
+                logger.info(f"🛡️ [ICTEngine] Skipped {symbol} BUY: SL dist {risk_dist:.2f} > max {max_sl:.2f}")
+                return
             tp = round(fvg_l + (risk_dist * self.rr_ratio), digits)
 
             logger.info("=" * 60)

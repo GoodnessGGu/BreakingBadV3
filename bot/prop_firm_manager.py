@@ -37,7 +37,7 @@ class PropFirmGuardian:
         self.daily_drawdown_limit_pct = 4.0  # 4% of day's start balance ($200)
         self.max_drawdown_limit_pct = 8.0    # 8% of initial capital ($400)
         self.risk_per_trade_pct = 0.75       # 0.75% per trade ($37.50)
-        self.max_open_positions = 2
+        self.max_open_positions = 4
 
         # State attributes
         self.is_enabled: bool = True

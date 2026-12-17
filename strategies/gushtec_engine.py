@@ -39,7 +39,7 @@ class GushtecGoldEngine:
         leverage: int = 50,
         rr_ratio: float = 2.0,
         fvg_threshold: float = 0.0,
-        min_risk_usd_pts: float = 1.0,
+        min_risk_usd_pts: float = 0.4,
         enabled: bool = True,
     ):
         self.mcp = mcp_client

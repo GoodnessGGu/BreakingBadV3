@@ -39,7 +39,7 @@ class GushtecGoldEngine:
         leverage: int = 50,
         rr_ratio: float = 2.0,
         fvg_threshold: float = 0.0,
-        min_risk_usd_pts: float = 0.4,
+        min_risk_usd_pts: float = 2.0,
         enabled: bool = True,
     ):
         self.mcp = mcp_client
@@ -155,6 +155,21 @@ class GushtecGoldEngine:
                 self.bear_top = None
                 self.bear_bot = None
 
+    def _passes_mtf_bias(self, side: str) -> bool:
+        """Align 5M Gushtec Gold entries with H1/H4 macro trend structure."""
+        try:
+            from utils.mtf_confirmation import MTFConfirmation
+            mtf_checker = MTFConfirmation()
+            is_aligned, mtf_reason, _ = mtf_checker.check_higher_timeframe_bias(
+                self.mcp, self.asset_id, side, self.symbol
+            )
+            if not is_aligned:
+                logger.info(f"🚫 [GushtecEngine] {self.symbol} {side} blocked by MTF filter: {mtf_reason}")
+                return False
+        except Exception as e:
+            logger.debug(f"[GushtecEngine] MTF check exception (failing open): {e}")
+        return True
+
     async def _evaluate_cycle(self):
         if not self.is_enabled or self.balance_id is None:
             return
@@ -213,7 +228,7 @@ class GushtecGoldEngine:
         if can_long:
             sl = round(self.bull_bot, self.digits)
             risk_dist = bar_c - sl
-            if risk_dist >= self.min_risk_pts:
+            if risk_dist >= self.min_risk_pts and self._passes_mtf_bias("BUY"):
                 tp = round(bar_c + risk_dist * self.rr_ratio, self.digits)
                 self.bull_top = None
                 self.bull_bot = None
@@ -232,7 +247,7 @@ class GushtecGoldEngine:
         if can_short:
             sl = round(self.bear_top, self.digits)
             risk_dist = sl - bar_c
-            if risk_dist >= self.min_risk_pts:
+            if risk_dist >= self.min_risk_pts and self._passes_mtf_bias("SELL"):
                 tp = round(bar_c - risk_dist * self.rr_ratio, self.digits)
                 self.bear_top = None
                 self.bear_bot = None

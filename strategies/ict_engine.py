@@ -393,8 +393,18 @@ class ICTStrategyEngine:
             logger.debug(f"[ICTEngine] MTF check exception (failing open): {e}")
         return True
 
+    @staticmethod
+    def _in_london_ny_session() -> bool:
+        """Allow new ICT Gold setups only during high-liquidity London + NY hours (07:00–17:00 UTC)."""
+        now_dt = datetime.now(timezone.utc)
+        if now_dt.weekday() >= 5:
+            return False
+        return 7 <= now_dt.hour < 17
+
     async def scan_for_setups(self, symbol: str, df: pd.DataFrame):
         if not self.is_enabled or self.active_trades.get(symbol) or self.pending_fvgs.get(symbol):
+            return
+        if not self._in_london_ny_session():
             return
         if len(df) < 16:
             return
@@ -551,6 +561,9 @@ class ICTStrategyEngine:
     async def check_fvg_retest_and_enter(self, symbol: str, cur_prices: Dict[str, float]):
         pending = self.pending_fvgs.get(symbol)
         if not self.is_enabled or not pending or self.active_trades.get(symbol):
+            return
+        if not self._in_london_ny_session():
+            self.pending_fvgs[symbol] = None
             return
 
         # Check Post-Loss Cooldown & Consecutive Loss Lockout
@@ -1352,7 +1365,8 @@ class ICTStrategyEngine:
                             await self.check_fvg_retest_and_enter(sym, prices)
                             await self.manage_active_trade(sym, prices)
 
-                await asyncio.sleep(12)
+                has_active = any(self.active_trades.values()) or any(self.pending_fvgs.values())
+                await asyncio.sleep(15 if has_active else 25)
             except asyncio.CancelledError:
                 break
             except Exception as e:

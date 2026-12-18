@@ -179,9 +179,13 @@ class GushtecGoldEngine:
         if (now_dt.weekday() == 4 and now_dt.hour >= 21) or now_dt.weekday() == 5 or (now_dt.weekday() == 6 and now_dt.hour < 22):
             return
 
-        # Check active trade status first
+        # Check active trade status first (always manage open positions regardless of session)
         if self.active_trade is not None:
             await self._manage_active_trade()
+            return
+
+        # London + NY session gate (07:00 - 17:00 UTC): skip Asian/late-night chop for new entries
+        if not (7 <= now_dt.hour < 17):
             return
 
         df = self._fetch_15m_candles(count=60)

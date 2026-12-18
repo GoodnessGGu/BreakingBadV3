@@ -39,7 +39,7 @@ class GushtecGoldEngine:
         leverage: int = 50,
         rr_ratio: float = 2.0,
         fvg_threshold: float = 0.0,
-        min_risk_usd_pts: float = 2.0,
+        min_risk_usd_pts: float = 1.0,
         enabled: bool = True,
     ):
         self.mcp = mcp_client
@@ -228,7 +228,9 @@ class GushtecGoldEngine:
         if can_long:
             sl = round(self.bull_bot, self.digits)
             risk_dist = bar_c - sl
-            if risk_dist >= self.min_risk_pts and self._passes_mtf_bias("BUY"):
+            if risk_dist < self.min_risk_pts:
+                logger.info(f"⏭️ [GushtecEngine] Skipped BUY @ {bar_c:.2f}: risk {risk_dist:.2f} < min {self.min_risk_pts:.2f}")
+            elif self._passes_mtf_bias("BUY"):
                 tp = round(bar_c + risk_dist * self.rr_ratio, self.digits)
                 self.bull_top = None
                 self.bull_bot = None
@@ -247,7 +249,9 @@ class GushtecGoldEngine:
         if can_short:
             sl = round(self.bear_top, self.digits)
             risk_dist = sl - bar_c
-            if risk_dist >= self.min_risk_pts and self._passes_mtf_bias("SELL"):
+            if risk_dist < self.min_risk_pts:
+                logger.info(f"⏭️ [GushtecEngine] Skipped SELL @ {bar_c:.2f}: risk {risk_dist:.2f} < min {self.min_risk_pts:.2f}")
+            elif self._passes_mtf_bias("SELL"):
                 tp = round(bar_c - risk_dist * self.rr_ratio, self.digits)
                 self.bear_top = None
                 self.bear_bot = None
@@ -386,5 +390,9 @@ class GushtecGoldEngine:
             try:
                 await self._evaluate_cycle()
             except Exception as e:
-                logger.error(f"[GushtecEngine] Loop error: {e}")
+                if "Rate limited" in str(e):
+                    logger.warning(f"⚠️ [GushtecEngine] Rate limited, retrying in 30s")
+                    await asyncio.sleep(5)
+                else:
+                    logger.error(f"[GushtecEngine] Loop error: {e}")
             await asyncio.sleep(25)

@@ -99,6 +99,7 @@ async def main():
     parser.add_argument("--enable-polycarp", action="store_true", default=os.getenv("ENABLE_POLYCARP", "false").lower() == "true")
     parser.add_argument("--enable-snd", action="store_true", default=os.getenv("ENABLE_SND", "false").lower() == "true")
     parser.add_argument("--enable-trendline", action="store_true", default=os.getenv("ENABLE_TRENDLINE", "false").lower() == "true")
+    parser.add_argument("--enable-crt", action="store_true", default=os.getenv("ENABLE_CRT", "false").lower() == "true")
     parser.add_argument("--trendline-symbol", default=os.getenv("TRENDLINE_SYMBOL", "XAUUSD"))
     parser.add_argument("--ict-symbol", default=os.getenv("ICT_SYMBOL", "XAUUSD"))
     parser.add_argument("--gold-pips-tp", type=int, default=int(os.getenv("GOLD_PIPS_TP", "2")), choices=[1, 2, 3])
@@ -211,6 +212,8 @@ async def main():
         leverage=args.leverage
     )
     crt_engine.set_balance(fx_bid, args.account)
+    if not args.enable_crt:
+        crt_engine.is_enabled = False
 
     # 7. Create SND Strategy Engine (Autonomous Config E on NZDUSD, USDJPY, AUDUSD, USDCAD)
     snd_engine = SNDStrategyEngine(

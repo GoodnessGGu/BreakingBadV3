@@ -243,7 +243,7 @@ class PropFirmGuardian:
         """Returns dollar value of a 1.0 price unit move per 1.0 standard lot."""
         sym = symbol.upper().replace("/", "").replace("-", "")
         if sym in ("XAUUSD", "GOLD"):
-            return 100.0  # 100 oz per lot, $1 move = $100
+            return 1.0    # IQ Option mcfd.74: 1.0 unit = 1 oz ($1.00 PnL per $1.00 move)
         elif sym in ("XAGUSD", "SILVER"):
             return 5000.0  # 5000 oz per lot
         elif sym in ("BTCUSD", "BITCOIN", "ETHUSD"):
@@ -280,7 +280,7 @@ class PropFirmGuardian:
         sym = symbol.upper().replace("/", "").replace("-", "")
         # Enforce broker lot minimums and step sizing
         if sym in ("XAUUSD", "GOLD"):
-            return max(1.0, round(raw_lots, 1))
+            return max(1.0, min(10.0, round(raw_lots, 1)))
         elif sym in ("BTCUSD", "BITCOIN"):
             return max(0.001, min(2.0, round(raw_lots, 3)))
         elif sym in ("NAS100", "US100"):

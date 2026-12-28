@@ -297,10 +297,13 @@ class GushtecGoldEngine:
             side=side.lower(),
             balance_id=self.balance_id,
             instrument_id=self.instrument_id,
-            amount=trade_lots,
+            asset_id=self.asset_id,
+            lots=trade_lots,
             leverage=self.leverage,
             stop_loss=sl,
             take_profit=tp,
+            is_margin_isolated=True,
+            keep_position_open=False,
         )
         pos_id = res.get("id") or res.get("position_id") if isinstance(res, dict) else None
         if not pos_id:

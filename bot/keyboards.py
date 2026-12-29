@@ -20,8 +20,8 @@ def admin_reply_keyboard() -> ReplyKeyboardMarkup:
         [KeyboardButton("🤖 Gold ICT"), KeyboardButton("🕯️ CRT Engine"), KeyboardButton("📐 Trendlines")],
         [KeyboardButton("🏛️ S&D Engine"), KeyboardButton("🥇 Gushtec Gold"), KeyboardButton("🎯 Mission & Strategies")],
         [KeyboardButton("📡 Channels"), KeyboardButton("📋 Active Setups")],
-        [KeyboardButton("👥 User Management"), KeyboardButton("📜 History"), KeyboardButton("⚙️ Risk & Sizing")],
-        [KeyboardButton("🌐 Market Sessions"), KeyboardButton("📰 Economic News")],
+        [KeyboardButton("👥 User Management"), KeyboardButton("📜 History"), KeyboardButton("📈 P&L Chart")],
+        [KeyboardButton("⚙️ Risk & Sizing"), KeyboardButton("🌐 Market Sessions"), KeyboardButton("📰 Economic News")],
         [KeyboardButton("⏸ Pause"), KeyboardButton("▶ Resume")],
         [KeyboardButton("🛑 Close All")]
     ]
@@ -34,7 +34,7 @@ def investor_reply_keyboard() -> ReplyKeyboardMarkup:
         [KeyboardButton("📊 Status"), KeyboardButton("💰 Balance")],
         [KeyboardButton("🤖 Gold ICT"), KeyboardButton("🕯️ CRT Engine"), KeyboardButton("📐 Trendlines")],
         [KeyboardButton("🏛️ S&D Engine"), KeyboardButton("🥇 Gushtec Gold"), KeyboardButton("🎯 Mission & Strategies")],
-        [KeyboardButton("📋 Active Setups"), KeyboardButton("📜 History")],
+        [KeyboardButton("📋 Active Setups"), KeyboardButton("📜 History"), KeyboardButton("📈 P&L Chart")],
         [KeyboardButton("🏆 Prop Firm 5K"), KeyboardButton("⚙️ View Config")],
         [KeyboardButton("🌐 Market Sessions"), KeyboardButton("📰 Economic News")],
         [KeyboardButton("📋 Demo Disclaimer"), KeyboardButton("ℹ️ Help & FAQ")]
@@ -96,6 +96,10 @@ def investor_main_menu_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("🏆 Prop Firm 5K Sim", callback_data="btn_prop_menu"),
+            InlineKeyboardButton("📜 Trade History", callback_data="history_cat_all")
+        ],
+        [
+            InlineKeyboardButton("📈 P&L Dashboard", callback_data="pnl_all_all"),
             InlineKeyboardButton("⚙️ View Config", callback_data="btn_view_config")
         ],
         [
@@ -134,7 +138,8 @@ def main_menu_keyboard(is_admin: bool = True) -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("🏆 Prop Firm 5K Sim", callback_data="btn_prop_menu"),
-            InlineKeyboardButton("📜 Trade History", callback_data="history_cat_all")
+            InlineKeyboardButton("📜 Trade History", callback_data="history_cat_all"),
+            InlineKeyboardButton("📈 P&L Dashboard", callback_data="pnl_all_all")
         ],
         [
             InlineKeyboardButton("⚙️ Risk & Sizing", callback_data="btn_settings_menu"),
@@ -545,6 +550,36 @@ def gushtec_menu_keyboard(gushtec_status: Dict[str, Any]) -> InlineKeyboardMarku
         ],
         [
             InlineKeyboardButton("🔄 Refresh", callback_data="btn_gushtec_menu"),
+            InlineKeyboardButton("🔙 Main Menu", callback_data="btn_main_menu")
+        ]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def pnl_menu_keyboard(category: str = "all", period: str = "all") -> InlineKeyboardMarkup:
+    """Interactive filter keyboard for the Telegram P&L Performance Dashboard."""
+    cat = (category or "all").lower()
+    per = (period or "all").lower()
+    keyboard = [
+        [
+            InlineKeyboardButton(f"{'✅ ' if cat == 'all' else ''}📊 All", callback_data=f"pnl_all_{per}"),
+            InlineKeyboardButton(f"{'✅ ' if cat == 'gushtec' else ''}🥇 Gushtec", callback_data=f"pnl_gushtec_{per}"),
+            InlineKeyboardButton(f"{'✅ ' if cat == 'ict' else ''}🤖 ICT", callback_data=f"pnl_ict_{per}")
+        ],
+        [
+            InlineKeyboardButton(f"{'✅ ' if cat == 'crt' else ''}🕯️ CRT", callback_data=f"pnl_crt_{per}"),
+            InlineKeyboardButton(f"{'✅ ' if cat == 'snd' else ''}🏛️ S&D", callback_data=f"pnl_snd_{per}"),
+            InlineKeyboardButton(f"{'✅ ' if cat == 'trendline' else ''}📐 Trendline", callback_data=f"pnl_trendline_{per}")
+        ],
+        [
+            InlineKeyboardButton(f"{'📍 ' if per == 'all' else ''}All Time", callback_data=f"pnl_{cat}_all"),
+            InlineKeyboardButton(f"{'📍 ' if per == 'today' else ''}Today", callback_data=f"pnl_{cat}_today"),
+            InlineKeyboardButton(f"{'📍 ' if per == '7d' else ''}7 Days", callback_data=f"pnl_{cat}_7d"),
+            InlineKeyboardButton(f"{'📍 ' if per == '30d' else ''}30 Days", callback_data=f"pnl_{cat}_30d")
+        ],
+        [
+            InlineKeyboardButton("🔄 Refresh", callback_data=f"pnlref_{cat}_{per}"),
+            InlineKeyboardButton("📜 History", callback_data=f"hist_{cat}_{per}_1"),
             InlineKeyboardButton("🔙 Main Menu", callback_data="btn_main_menu")
         ]
     ]

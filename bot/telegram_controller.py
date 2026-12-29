@@ -43,7 +43,7 @@ from bot.keyboards import (
     persistent_reply_keyboard, history_menu_keyboard, active_setups_keyboard,
     news_menu_keyboard, crt_menu_keyboard, mission_menu_keyboard,
     individual_close_keyboard, snd_menu_keyboard, trendline_menu_keyboard,
-    gushtec_menu_keyboard,
+    gushtec_menu_keyboard, pnl_menu_keyboard,
     prop_firm_menu_keyboard, onboarding_disclaimer_keyboard, user_management_keyboard,
     investor_main_menu_keyboard, investor_reply_keyboard, admin_reply_keyboard
 )
@@ -55,6 +55,7 @@ from strategies.news_straddle_engine import NewsStraddleEngine
 from strategies.crt_engine import CRTStrategyEngine
 from strategies.snd_engine import SNDStrategyEngine, SND_INSTRUMENT_PROFILES
 from strategies.trendline_engine import TrendlineStrategyEngine, TRENDLINE_PROFILES
+from utils.chart_generator import generate_pnl_performance_chart
 
 try:
     from gsheet_logger import gsheet_logger
@@ -1425,6 +1426,95 @@ class TelegramTradingBot:
                 reply_markup=kb
             )
 
+    async def _build_pnl_chart_payload(
+        self, category: str = "all", period: str = "all", force_sync: bool = False
+    ) -> Tuple[bytes, str]:
+        cat_lower = (category or "all").lower()
+        per_lower = (period or "all").lower()
+        if force_sync or (time.time() - self._last_ledger_sync > 60):
+            await asyncio.to_thread(self._sync_ledger_from_broker)
+
+        strat_map = {
+            "all": None,
+            "gushtec": "Gushtec",
+            "ict": "ICT",
+            "crt": "CRT",
+            "snd": "S&D",
+            "trendline": "Trendline",
+            "cfd": "cfd",
+        }
+        strat_arg = strat_map.get(cat_lower, None)
+        trades = self.trade_ledger.get_grouped_closed_trades(
+            strategy=strat_arg, period=per_lower, limit=500, offset=0
+        )
+        cat_label = {
+            "all": "All Strategies",
+            "gushtec": "Gushtec Gold",
+            "ict": "ICT Engine",
+            "crt": "CRT Engine",
+            "snd": "S&D Engine",
+            "trendline": "Trendline Engine",
+            "cfd": "VIP / CFD",
+        }.get(cat_lower, cat_lower.upper())
+        per_label = {
+            "all": "All Time",
+            "today": "Today",
+            "7d": "Last 7 Days",
+            "30d": "Last 30 Days",
+        }.get(per_lower, per_lower)
+
+        chart_bytes = await asyncio.to_thread(
+            generate_pnl_performance_chart,
+            trades,
+            "BreakingBad V3 · Overall P&L Performance",
+            f"{cat_label} · {per_label}",
+        )
+
+        pnls = [float(t.get("pnl") or 0.0) for t in trades]
+        net = sum(pnls)
+        wins = sum(1 for p in pnls if p > 0.01)
+        losses = sum(1 for p in pnls if p < -0.01)
+        wr = (wins / len(pnls) * 100.0) if pnls else 0.0
+        gross_w = sum(p for p in pnls if p > 0.01)
+        gross_l = sum(abs(p) for p in pnls if p < -0.01)
+        pf = (gross_w / gross_l) if gross_l > 0 else (99.9 if gross_w > 0 else 0.0)
+        best = max(pnls) if pnls else 0.0
+        worst = min(pnls) if pnls else 0.0
+
+        caption = (
+            f"📈 **OVERALL P&L DASHBOARD**\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"• **Filter:** `{cat_label}` · `{per_label}`\n"
+            f"• **Net P&L:** `{'+' if net >= 0 else ''}${net:.2f}`\n"
+            f"• **Trades:** `{len(pnls)}` (`{wins}W / {losses}L` · `{wr:.1f}% WR`)\n"
+            f"• **Profit Factor:** `{pf:.2f}`\n"
+            f"• **Best / Worst:** `+${best:.2f}` / `${worst:.2f}`"
+        )
+        return chart_bytes, caption
+
+    async def cmd_pnl(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        user = update.effective_user
+        if not user:
+            return
+        allowed, _, _ = user_manager.check_access(user.id, user.username, user.first_name)
+        if not allowed:
+            await update.message.reply_text("⛔ Unauthorized. Please send /start.")
+            return
+        cat = "all"
+        per = "all"
+        if context.args:
+            if context.args[0].lower() in ("all", "gushtec", "ict", "crt", "snd", "trendline", "cfd"):
+                cat = context.args[0].lower()
+            if len(context.args) > 1 and context.args[1].lower() in ("all", "today", "7d", "30d"):
+                per = context.args[1].lower()
+        chart_bytes, caption = await self._build_pnl_chart_payload(cat, per)
+        await update.message.reply_photo(
+            photo=chart_bytes,
+            caption=caption,
+            parse_mode="Markdown",
+            reply_markup=pnl_menu_keyboard(cat, per),
+        )
+
     async def cmd_clear_history(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Purges recorded trades prior to today and resets history to retain only today's trades."""
         user = update.effective_user
@@ -1702,6 +1792,8 @@ class TelegramTradingBot:
             await self.cmd_trendline(update, context)
         elif text in ["🥇 Gushtec Gold", "Gushtec Gold", "Gushtec", "🥇 Gushtec"]:
             await self.cmd_gushtec(update, context)
+        elif text in ["📈 P&L Chart", "📈 P&L Dashboard", "P&L Chart", "P&L", "PNL"]:
+            await self.cmd_pnl(update, context)
         elif text in ["🎯 Mission & Strategies", "🎯 Mission", "Mission", "Strategies"]:
             await self.cmd_mission(update, context)
         elif text in ["📋 Active Setups", "Active Setups", "Active", "📈 Active Trades"]:
@@ -2504,6 +2596,7 @@ class TelegramTradingBot:
 
         investor_allowed_prefixes = (
             "btn_status", "btn_main_menu", "btn_investor_menu", "hist_", "histref_", "history_cat_", "btn_history_menu",
+            "pnl_", "pnlref_",
             "btn_active_trades", "btn_news_menu", "btn_sessions", "btn_mission_menu",
             "btn_snd_menu", "btn_trendline_menu", "btn_gushtec_menu", "btn_crt_menu", "btn_ict_menu",
             "btn_prop_menu", "btn_disclaimer", "btn_view_config", "btn_accept_disclaimer"
@@ -2525,7 +2618,10 @@ class TelegramTradingBot:
         if data == "btn_main_menu":
             text = await self.build_status_text_async()
             kb = main_menu_keyboard(is_admin=True) if self.is_admin(user.id) else investor_main_menu_keyboard()
-            await query.edit_message_text(text=text, reply_markup=kb, parse_mode="Markdown")
+            try:
+                await query.edit_message_text(text=text, reply_markup=kb, parse_mode="Markdown")
+            except Exception:
+                await query.message.reply_text(text=text, reply_markup=kb, parse_mode="Markdown")
 
         elif data == "btn_status":
             text = await self.build_status_text_async()
@@ -2550,6 +2646,37 @@ class TelegramTradingBot:
                 reply_markup=channels_menu_keyboard(copiers),
                 parse_mode="Markdown"
             )
+
+        # P&L Performance Dashboard (Chart + Filters)
+        elif data.startswith("pnl_") or data.startswith("pnlref_"):
+            force_sync = data.startswith("pnlref_")
+            parts = data.split("_")
+            cat = parts[1] if len(parts) > 1 else "all"
+            per = parts[2] if len(parts) > 2 else "all"
+            chart_bytes, caption = await self._build_pnl_chart_payload(cat, per, force_sync=force_sync)
+            kb = pnl_menu_keyboard(cat, per)
+            from telegram import InputMediaPhoto
+            try:
+                if query.message and query.message.photo:
+                    await query.edit_message_media(
+                        media=InputMediaPhoto(media=chart_bytes, caption=caption, parse_mode="Markdown"),
+                        reply_markup=kb,
+                    )
+                else:
+                    await query.message.reply_photo(
+                        photo=chart_bytes,
+                        caption=caption,
+                        parse_mode="Markdown",
+                        reply_markup=kb,
+                    )
+            except Exception as e:
+                logger.warning(f"[Telegram] P&L chart update fallback: {e}")
+                await query.message.reply_photo(
+                    photo=chart_bytes,
+                    caption=caption,
+                    parse_mode="Markdown",
+                    reply_markup=kb,
+                )
 
         # History Menu & Filtering (Addendum A)
         elif data.startswith("hist_") or data.startswith("histref_") or data.startswith("history_cat_") or data == "btn_history_menu":
@@ -3337,6 +3464,7 @@ class TelegramTradingBot:
         self.app.add_handler(CommandHandler("trendline", self.cmd_trendline))
         self.app.add_handler(CommandHandler("trendlines", self.cmd_trendline))
         self.app.add_handler(CommandHandler("gushtec", self.cmd_gushtec))
+        self.app.add_handler(CommandHandler("pnl", self.cmd_pnl))
         self.app.add_handler(CommandHandler("tl", self.cmd_trendline))
         self.app.add_handler(CommandHandler("mission", self.cmd_mission))
         self.app.add_handler(CommandHandler("strategies", self.cmd_mission))

@@ -719,3 +719,106 @@ def generate_callisto_zone_chart(
     except Exception as e:
         logger.error(f"[ChartGenerator] Failed to generate Callisto zone chart: {e}", exc_info=True)
         return None
+
+
+def generate_pnl_performance_chart(
+    trades: List[dict],
+    title: str = "Overall Trade P&L Performance",
+    subtitle: str = "All Strategies · All Time",
+) -> bytes:
+    """
+    Generate a dark-themed two-panel P&L performance chart for Telegram:
+      - Top panel: Progressive Cumulative P&L ($) curve from $0.00 (green >= 0, red < 0)
+      - Bottom panel: Per-trade realized P&L ($) bar chart
+    `trades` is expected newest-first (as returned by TradeLedger) and is reversed
+    chronologically inside this function.
+    """
+    chronological = list(reversed(trades or []))
+    pnls = [float(t.get("pnl") or 0.0) for t in chronological]
+
+    fig = plt.figure(figsize=(10.5, 6.2), dpi=160, facecolor=BG_OUTER)
+    gs = GridSpec(2, 1, height_ratios=[2.3, 1.0], hspace=0.18, figure=fig)
+
+    ax_cum = fig.add_subplot(gs[0])
+    ax_bar = fig.add_subplot(gs[1], sharex=ax_cum)
+
+    for ax in (ax_cum, ax_bar):
+        ax.set_facecolor(BG_INNER)
+        ax.grid(True, color=GRID_COLOR, linestyle='--', linewidth=0.6, alpha=0.8)
+        ax.tick_params(colors=TEXT_MUTED, labelsize=8.5)
+        for spine in ax.spines.values():
+            spine.set_color(BORDER_COLOR)
+
+    if not pnls:
+        ax_cum.text(
+            0.5, 0.5, "No closed trades recorded for this filter yet.",
+            color=TEXT_MUTED, fontsize=12, ha='center', va='center',
+            transform=ax_cum.transAxes
+        )
+        ax_cum.set_title(title, color=TEXT_MAIN, fontsize=13, fontweight='bold', loc='left', pad=14)
+        buf = io.BytesIO()
+        fig.savefig(buf, format='png', facecolor=BG_OUTER, bbox_inches='tight', pad_inches=0.22)
+        plt.close(fig)
+        buf.seek(0)
+        return buf.getvalue()
+
+    x = np.arange(1, len(pnls) + 1)
+    cum = np.cumsum(pnls)
+    net_pnl = float(cum[-1])
+    wins = sum(1 for p in pnls if p > 0.01)
+    losses = sum(1 for p in pnls if p < -0.01)
+    bes = len(pnls) - wins - losses
+    win_rate = (wins / len(pnls)) * 100.0 if pnls else 0.0
+    gross_win = sum(p for p in pnls if p > 0.01)
+    gross_loss = sum(abs(p) for p in pnls if p < -0.01)
+    pf = (gross_win / gross_loss) if gross_loss > 0 else (99.9 if gross_win > 0 else 0.0)
+
+    # Zero baseline
+    ax_cum.axhline(0.0, color='#475569', linestyle='--', linewidth=1.0, zorder=1)
+    ax_bar.axhline(0.0, color='#475569', linestyle='--', linewidth=0.9, zorder=1)
+
+    # Cumulative curve (split green >= 0, red < 0)
+    x_plot = np.concatenate(([0], x))
+    cum_plot = np.concatenate(([0.0], cum))
+    ax_cum.plot(x_plot, cum_plot, color=CYAN_ACCENT, linewidth=1.8, zorder=3)
+    ax_cum.fill_between(
+        x_plot, cum_plot, 0.0,
+        where=(cum_plot >= 0), interpolate=True, color=BULL_COLOR, alpha=0.24, zorder=2
+    )
+    ax_cum.fill_between(
+        x_plot, cum_plot, 0.0,
+        where=(cum_plot < 0), interpolate=True, color=BEAR_COLOR, alpha=0.24, zorder=2
+    )
+
+    end_color = BULL_COLOR if net_pnl >= 0 else BEAR_COLOR
+    ax_cum.scatter([x_plot[-1]], [net_pnl], color=end_color, s=42, zorder=4)
+    ax_cum.annotate(
+        f"{'+' if net_pnl >= 0 else ''}${net_pnl:.2f}",
+        xy=(x_plot[-1], net_pnl),
+        xytext=(-8, 8 if net_pnl >= 0 else -14),
+        textcoords='offset points',
+        color=end_color, fontsize=9.5, fontweight='bold', ha='right'
+    )
+
+    # Per-trade bars
+    bar_colors = [BULL_COLOR if p >= 0 else BEAR_COLOR for p in pnls]
+    ax_bar.bar(x, pnls, color=bar_colors, alpha=0.85, width=0.68, zorder=2)
+
+    ax_cum.set_ylabel("Cumulative P&L ($)", color=TEXT_MUTED, fontsize=9)
+    ax_bar.set_ylabel("Trade ($)", color=TEXT_MUTED, fontsize=9)
+    ax_bar.set_xlabel(f"Trade Sequence (1 → {len(pnls)})", color=TEXT_MUTED, fontsize=9)
+    plt.setp(ax_cum.get_xticklabels(), visible=False)
+
+    net_sign = "+" if net_pnl >= 0 else ""
+    kpi_line = (
+        f"{subtitle}   |   Net: {net_sign}${net_pnl:.2f}   |   "
+        f"{wins}W / {losses}L / {bes}BE ({win_rate:.1f}% WR)   |   PF: {pf:.2f}"
+    )
+    fig.suptitle(title, color=TEXT_MAIN, fontsize=13.5, fontweight='bold', x=0.06, y=0.97, ha='left')
+    ax_cum.set_title(kpi_line, color=TEXT_MUTED, fontsize=9.2, loc='left', pad=10)
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format='png', facecolor=BG_OUTER, bbox_inches='tight', pad_inches=0.22)
+    plt.close(fig)
+    buf.seek(0)
+    return buf.getvalue()

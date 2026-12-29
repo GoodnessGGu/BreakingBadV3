@@ -305,13 +305,36 @@ class GushtecGoldEngine:
             is_margin_isolated=True,
             keep_position_open=False,
         )
-        pos_id = res.get("id") or res.get("position_id") if isinstance(res, dict) else None
+        pos_id = (
+            res.get("position_id") or res.get("id") or res.get("order_id")
+            if isinstance(res, dict) and not res.get("error")
+            else None
+        )
         if not pos_id:
             logger.warning(f"⚠️ [GushtecEngine] Order rejected: {res}")
             return
 
+        order_id_str = str(res.get("order_id") or pos_id)
+        resolved_pos_id = str(res.get("position_id") or res.get("id") or "")
+        if not resolved_pos_id:
+            try:
+                await asyncio.sleep(1.5)
+                positions = self.mcp.list_positions(balance_id=self.balance_id) or []
+                for p in positions:
+                    p_oid = str(p.get("order_id") or "")
+                    p_sym = str(p.get("instrument_id") or p.get("active") or "")
+                    if p_oid == order_id_str or (not p_oid and self.instrument_id in p_sym):
+                        resolved_pos_id = str(p.get("id") or p.get("position_id") or "")
+                        if resolved_pos_id:
+                            break
+            except Exception:
+                pass
+
+        track_id = resolved_pos_id or order_id_str
         self.active_trade = {
-            "id": str(pos_id),
+            "id": track_id,
+            "order_id": order_id_str,
+            "position_id": resolved_pos_id or None,
             "symbol": self.symbol,
             "side": side,
             "entry": entry,
@@ -322,7 +345,7 @@ class GushtecGoldEngine:
         }
         try:
             self.ledger.record_open(
-                position_id=str(pos_id),
+                position_id=track_id,
                 symbol=self.symbol,
                 side=side,
                 lots=trade_lots,
@@ -346,22 +369,35 @@ class GushtecGoldEngine:
         if not self.active_trade:
             return
         pos_id = self.active_trade["id"]
+        order_id = str(self.active_trade.get("order_id") or pos_id)
         positions = self.mcp.list_positions(balance_id=self.balance_id)
         if positions is None:
             return
-        still_open = any(str(p.get("id") or p.get("position_id")) == pos_id for p in positions)
+        still_open = any(
+            str(p.get("id") or "") in (pos_id, order_id)
+            or str(p.get("position_id") or "") in (pos_id, order_id)
+            or str(p.get("order_id") or "") == order_id
+            for p in positions
+        )
         if still_open:
             return
 
         # Position closed — settle PnL from history
         pnl_usd = 0.0
         reason = "closed"
+        exit_px = 0.0
         try:
-            hist = self.mcp.get_trade_history(balance_id=self.balance_id, limit=15) or []
+            hist = self.mcp.get_trade_history(balance_id=self.balance_id, limit=20) or []
             for h in hist:
-                if str(h.get("id") or h.get("position_id")) == pos_id:
+                h_ids = {
+                    str(h.get("id") or ""),
+                    str(h.get("position_id") or ""),
+                    str(h.get("order_id") or ""),
+                }
+                if pos_id in h_ids or order_id in h_ids:
                     pnl_usd = float(h.get("pnl") or h.get("profit") or 0.0)
                     reason = str(h.get("close_reason") or "closed")
+                    exit_px = float(h.get("close_price") or h.get("exit_price") or 0.0)
                     break
         except Exception:
             pass
@@ -388,6 +424,17 @@ class GushtecGoldEngine:
             )
         except Exception:
             pass
+
+        outcome = "WIN" if pnl_usd > 0.01 else ("LOSS" if pnl_usd < -0.01 else "BREAKEVEN")
+        icon = "🟢" if pnl_usd > 0.01 else ("🔴" if pnl_usd < -0.01 else "⚪")
+        exit_str = f" → `{exit_px:.2f}`" if exit_px else ""
+        await self.notify_text(
+            f"{icon} **GUSHTEC GOLD · {self.active_trade['side']} CLOSED ({outcome})**\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"• **PnL:** `{'+' if pnl_usd >= 0 else ''}${pnl_usd:.2f}`\n"
+            f"• **Entry:** `{self.active_trade['entry']:.2f}`{exit_str}\n"
+            f"• **Reason:** `{reason}`"
+        )
 
         self.active_trade = None
 

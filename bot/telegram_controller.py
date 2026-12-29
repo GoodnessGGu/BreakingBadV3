@@ -1431,8 +1431,19 @@ class TelegramTradingBot:
     ) -> Tuple[bytes, str]:
         cat_lower = (category or "all").lower()
         per_lower = (period or "all").lower()
-        if force_sync or (time.time() - self._last_ledger_sync > 60):
-            await asyncio.to_thread(self._sync_ledger_from_broker)
+        if force_sync or (time.time() - getattr(self, "_last_reconcile_ts", 0.0)) >= getattr(self, "_reconcile_cooldown", 60.0):
+            try:
+                bid = self.get_active_balance_id()
+                if bid and hasattr(self, "trade_ledger") and self.trade_ledger:
+                    await asyncio.to_thread(
+                        self.trade_ledger.reconcile_with_broker,
+                        self.forex_mcp,
+                        bid,
+                        2,
+                    )
+                    self._last_reconcile_ts = time.time()
+            except Exception as e:
+                logger.warning(f"[PnL] Broker reconcile skipped: {e}")
 
         strat_map = {
             "all": None,

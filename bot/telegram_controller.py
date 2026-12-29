@@ -43,6 +43,7 @@ from bot.keyboards import (
     persistent_reply_keyboard, history_menu_keyboard, active_setups_keyboard,
     news_menu_keyboard, crt_menu_keyboard, mission_menu_keyboard,
     individual_close_keyboard, snd_menu_keyboard, trendline_menu_keyboard,
+    gushtec_menu_keyboard,
     prop_firm_menu_keyboard, onboarding_disclaimer_keyboard, user_management_keyboard,
     investor_main_menu_keyboard, investor_reply_keyboard, admin_reply_keyboard
 )
@@ -1296,6 +1297,8 @@ class TelegramTradingBot:
             strat_arg = "CRT"
         elif cat_lower == "ict":
             strat_arg = "ICT"
+        elif cat_lower in ("gushtec", "gushtec_gold", "gushtec gold"):
+            strat_arg = "Gushtec"
         elif cat_lower in ("cfd", "copiers", "copier"):
             strat_arg = "cfd"
         elif cat_lower in ("manual", "unattributed"):
@@ -1394,7 +1397,7 @@ class TelegramTradingBot:
         cat = "all"
         per = "today"
         pg = 1
-        valid_cats = ["all", "cfd", "ict", "crt", "trendline", "snd", "blitz", "manual"]
+        valid_cats = ["all", "cfd", "ict", "crt", "trendline", "snd", "gushtec", "blitz", "manual"]
         if context.args:
             if context.args[0].lower() in valid_cats:
                 cat = context.args[0].lower()
@@ -1448,7 +1451,7 @@ class TelegramTradingBot:
             return
         cat = "all"
         per = "all"
-        valid_cats = ["all", "cfd", "ict", "crt", "trendline", "snd", "blitz", "manual"]
+        valid_cats = ["all", "cfd", "ict", "crt", "trendline", "snd", "gushtec", "blitz", "manual"]
         if context.args:
             if context.args[0].lower() in valid_cats:
                 cat = context.args[0].lower()
@@ -1697,6 +1700,8 @@ class TelegramTradingBot:
             await self.cmd_snd(update, context)
         elif text in ["📐 Trendlines", "Trendlines", "Trendline", "📐 Trendline"]:
             await self.cmd_trendline(update, context)
+        elif text in ["🥇 Gushtec Gold", "Gushtec Gold", "Gushtec", "🥇 Gushtec"]:
+            await self.cmd_gushtec(update, context)
         elif text in ["🎯 Mission & Strategies", "🎯 Mission", "Mission", "Strategies"]:
             await self.cmd_mission(update, context)
         elif text in ["📋 Active Setups", "Active Setups", "Active", "📈 Active Trades"]:
@@ -1842,13 +1847,14 @@ class TelegramTradingBot:
             f"🥇 **GUSHTEC GOLD (5M) · STATUS**\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"• **Engine:** `{state_str}`\n"
+            f"• **Asset:** `XAUUSD`  ·  **Lots:** `{st.get('lots', 1.0):.1f}`  ·  `{st.get('leverage', 100)}x`\n"
             f"• **RR Target:** `1:{st['rr_ratio']:.1f}`  ·  `FVG ≥ {st['fvg_threshold']}`\n"
             f"• **Bull FVG:** `{st['bull_fvg']}`\n"
             f"• **Bear FVG:** `{st['bear_fvg']}`\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"Toggle: `/gushtec on` · `/gushtec off`",
             parse_mode="Markdown",
-            reply_markup=persistent_reply_keyboard()
+            reply_markup=gushtec_menu_keyboard(st)
         )
 
     async def cmd_mission(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2499,7 +2505,7 @@ class TelegramTradingBot:
         investor_allowed_prefixes = (
             "btn_status", "btn_main_menu", "btn_investor_menu", "hist_", "histref_", "history_cat_", "btn_history_menu",
             "btn_active_trades", "btn_news_menu", "btn_sessions", "btn_mission_menu",
-            "btn_snd_menu", "btn_trendline_menu", "btn_crt_menu", "btn_ict_menu",
+            "btn_snd_menu", "btn_trendline_menu", "btn_gushtec_menu", "btn_crt_menu", "btn_ict_menu",
             "btn_prop_menu", "btn_disclaimer", "btn_view_config", "btn_accept_disclaimer"
         )
         if not self.is_admin(user.id) and not any(data.startswith(p) for p in investor_allowed_prefixes):
@@ -2873,6 +2879,32 @@ class TelegramTradingBot:
             await query.edit_message_text(
                 "🕯️ *Autonomous Candle Range Theory (CRT) Engine*\nAdjust instrument, lot size, and leverage:",
                 reply_markup=crt_menu_keyboard(crt_st),
+                parse_mode="Markdown"
+            )
+
+        # Gushtec Gold Engine Menu
+        elif data == "btn_gushtec_menu" or data == "toggle_gushtec_master" or data.startswith("set_gushtec_"):
+            if self.gushtec_engine:
+                if data == "toggle_gushtec_master":
+                    self.gushtec_engine.toggle()
+                elif data.startswith("set_gushtec_rr_"):
+                    self.gushtec_engine.rr_ratio = float(data.replace("set_gushtec_rr_", ""))
+                elif data.startswith("set_gushtec_lots_"):
+                    self.gushtec_engine.lots = float(data.replace("set_gushtec_lots_", ""))
+                elif data.startswith("set_gushtec_lev_"):
+                    self.gushtec_engine.leverage = int(data.replace("set_gushtec_lev_", ""))
+            g_st = self.gushtec_engine.get_status() if self.gushtec_engine else {"enabled": False, "rr_ratio": 2.0, "lots": 1.0, "leverage": 100, "fvg_threshold": 0.0, "bull_fvg": None, "bear_fvg": None}
+            state_str = "🟢 ENABLED" if g_st.get("enabled") else "🔴 DISABLED"
+            await query.edit_message_text(
+                f"🥇 **GUSHTEC GOLD (5M FVG + Rejection)**\n"
+                f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"• **Engine:** `{state_str}`\n"
+                f"• **Asset:** `XAUUSD`  ·  **Lots:** `{g_st.get('lots', 1.0):.1f}`  ·  `{g_st.get('leverage', 100)}x`\n"
+                f"• **RR Target:** `1:{g_st.get('rr_ratio', 2.0):.1f}`  ·  `FVG ≥ {g_st.get('fvg_threshold', 0.0)}`\n"
+                f"• **Bull FVG:** `{g_st.get('bull_fvg')}`\n"
+                f"• **Bear FVG:** `{g_st.get('bear_fvg')}`\n\n"
+                f"Configure master switch, Risk:Reward, lots, and leverage:",
+                reply_markup=gushtec_menu_keyboard(g_st),
                 parse_mode="Markdown"
             )
 

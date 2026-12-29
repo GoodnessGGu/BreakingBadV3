@@ -18,7 +18,7 @@ def admin_reply_keyboard() -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("📊 Status"), KeyboardButton("💰 Balance")],
         [KeyboardButton("🤖 Gold ICT"), KeyboardButton("🕯️ CRT Engine"), KeyboardButton("📐 Trendlines")],
-        [KeyboardButton("🏛️ S&D Engine"), KeyboardButton("🎯 Mission & Strategies")],
+        [KeyboardButton("🏛️ S&D Engine"), KeyboardButton("🥇 Gushtec Gold"), KeyboardButton("🎯 Mission & Strategies")],
         [KeyboardButton("📡 Channels"), KeyboardButton("📋 Active Setups")],
         [KeyboardButton("👥 User Management"), KeyboardButton("📜 History"), KeyboardButton("⚙️ Risk & Sizing")],
         [KeyboardButton("🌐 Market Sessions"), KeyboardButton("📰 Economic News")],
@@ -33,7 +33,7 @@ def investor_reply_keyboard() -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("📊 Status"), KeyboardButton("💰 Balance")],
         [KeyboardButton("🤖 Gold ICT"), KeyboardButton("🕯️ CRT Engine"), KeyboardButton("📐 Trendlines")],
-        [KeyboardButton("🏛️ S&D Engine"), KeyboardButton("🎯 Mission & Strategies")],
+        [KeyboardButton("🏛️ S&D Engine"), KeyboardButton("🥇 Gushtec Gold"), KeyboardButton("🎯 Mission & Strategies")],
         [KeyboardButton("📋 Active Setups"), KeyboardButton("📜 History")],
         [KeyboardButton("🏆 Prop Firm 5K"), KeyboardButton("⚙️ View Config")],
         [KeyboardButton("🌐 Market Sessions"), KeyboardButton("📰 Economic News")],
@@ -87,6 +87,10 @@ def investor_main_menu_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton("🏛️ S&D Imbalance Engine", callback_data="btn_snd_menu")
         ],
         [
+            InlineKeyboardButton("🥇 Gushtec Gold (5M)", callback_data="btn_gushtec_menu"),
+            InlineKeyboardButton("🎯 Mission & Strategies", callback_data="btn_mission_strategies")
+        ],
+        [
             InlineKeyboardButton("📋 Active Setups", callback_data="btn_active_trades"),
             InlineKeyboardButton("📜 Trade History", callback_data="history_cat_all")
         ],
@@ -122,7 +126,10 @@ def main_menu_keyboard(is_admin: bool = True) -> InlineKeyboardMarkup:
             InlineKeyboardButton("🏛️ S&D Imbalance Engine", callback_data="btn_snd_menu")
         ],
         [
-            InlineKeyboardButton("🎯 Mission & Strategies", callback_data="btn_mission_strategies"),
+            InlineKeyboardButton("🥇 Gushtec Gold (5M)", callback_data="btn_gushtec_menu"),
+            InlineKeyboardButton("🎯 Mission & Strategies", callback_data="btn_mission_strategies")
+        ],
+        [
             InlineKeyboardButton("📋 Active Setups", callback_data="btn_active_trades")
         ],
         [
@@ -163,6 +170,7 @@ def history_menu_keyboard(category: str = "all", period: str = "all", page: int 
         ],
         [
             InlineKeyboardButton(f"{'✅ ' if cat == 'blitz' else ''}⚡ Blitz", callback_data=f"hist_blitz_{per}_1"),
+            InlineKeyboardButton(f"{'✅ ' if cat == 'gushtec' else ''}🥇 Gushtec", callback_data=f"hist_gushtec_{per}_1"),
             InlineKeyboardButton(f"{'✅ ' if cat == 'manual' else ''}👤 Manual", callback_data=f"hist_manual_{per}_1")
         ],
         [
@@ -494,6 +502,55 @@ def snd_menu_keyboard(snd_status: Dict[str, Any]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(keyboard)
 
 
+def gushtec_menu_keyboard(gushtec_status: Dict[str, Any]) -> InlineKeyboardMarkup:
+    """Dedicated interactive keyboard for Gushtec Gold (5M FVG + Rejection) Engine."""
+    enabled = gushtec_status.get("enabled", False)
+    icon = "🟢" if enabled else "🔴"
+    status_txt = "ON" if enabled else "OFF"
+    cur_rr = float(gushtec_status.get("rr_ratio", 2.0))
+    cur_lots = float(gushtec_status.get("lots", 1.0))
+    cur_lev = int(gushtec_status.get("leverage", 100))
+
+    keyboard = [
+        [
+            InlineKeyboardButton(
+                f"{icon} Gushtec Master Switch: {status_txt}",
+                callback_data="toggle_gushtec_master"
+            )
+        ],
+        [
+            InlineKeyboardButton(f"🎯 Risk:Reward (1:{cur_rr:.1f})", callback_data="noop_gushtec_rr")
+        ],
+        [
+            InlineKeyboardButton(f"{'✅ ' if abs(cur_rr - 1.5) < 0.05 else ''}1:1.5", callback_data="set_gushtec_rr_1.5"),
+            InlineKeyboardButton(f"{'✅ ' if abs(cur_rr - 2.0) < 0.05 else ''}1:2.0", callback_data="set_gushtec_rr_2.0"),
+            InlineKeyboardButton(f"{'✅ ' if abs(cur_rr - 3.0) < 0.05 else ''}1:3.0", callback_data="set_gushtec_rr_3.0")
+        ],
+        [
+            InlineKeyboardButton(f"📊 Lot Size: {cur_lots:.1f}", callback_data="noop_gushtec_lots")
+        ],
+        [
+            InlineKeyboardButton(f"{'✅ ' if abs(cur_lots - 1.0) < 0.05 else ''}1.0", callback_data="set_gushtec_lots_1.0"),
+            InlineKeyboardButton(f"{'✅ ' if abs(cur_lots - 2.0) < 0.05 else ''}2.0", callback_data="set_gushtec_lots_2.0"),
+            InlineKeyboardButton(f"{'✅ ' if abs(cur_lots - 5.0) < 0.05 else ''}5.0", callback_data="set_gushtec_lots_5.0"),
+            InlineKeyboardButton(f"{'✅ ' if abs(cur_lots - 10.0) < 0.05 else ''}10.0", callback_data="set_gushtec_lots_10.0")
+        ],
+        [
+            InlineKeyboardButton(f"⚡ Leverage: {cur_lev}x", callback_data="noop_gushtec_lev")
+        ],
+        [
+            InlineKeyboardButton(f"{'✅ ' if cur_lev == 20 else ''}20x", callback_data="set_gushtec_lev_20"),
+            InlineKeyboardButton(f"{'✅ ' if cur_lev == 50 else ''}50x", callback_data="set_gushtec_lev_50"),
+            InlineKeyboardButton(f"{'✅ ' if cur_lev == 100 else ''}100x", callback_data="set_gushtec_lev_100")
+        ],
+        [
+            InlineKeyboardButton("🔄 Refresh", callback_data="btn_gushtec_menu"),
+            InlineKeyboardButton("🔙 Main Menu", callback_data="btn_main_menu")
+        ]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
 def mission_menu_keyboard() -> InlineKeyboardMarkup:
     """Navigation keyboard for the Mission & Strategy Description Center."""
     keyboard = [
@@ -503,6 +560,9 @@ def mission_menu_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("🏛️ S&D Engine (Config E)", callback_data="btn_snd_menu"),
+            InlineKeyboardButton("🥇 Gushtec Gold (5M)", callback_data="btn_gushtec_menu")
+        ],
+        [
             InlineKeyboardButton("⚡ News Straddle (NFP)", callback_data="btn_news")
         ],
         [

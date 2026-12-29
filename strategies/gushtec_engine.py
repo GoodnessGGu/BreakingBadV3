@@ -103,8 +103,11 @@ class GushtecGoldEngine:
         return {
             "enabled": self.is_enabled,
             "symbol": self.symbol,
+            "lots": self.lots,
+            "leverage": self.leverage,
             "rr_ratio": self.rr_ratio,
             "fvg_threshold": self.fvg_threshold,
+            "min_risk_pts": self.min_risk_pts,
             "bull_fvg": (self.bull_bot, self.bull_top) if self.bull_top is not None else None,
             "bear_fvg": (self.bear_bot, self.bear_top) if self.bear_top is not None else None,
             "active_trade": self.active_trade,

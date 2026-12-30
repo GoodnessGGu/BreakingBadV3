@@ -22,6 +22,7 @@ from typing import Dict, Any, Optional, List, Callable
 import pandas as pd
 from clients.forex_mcp_client import IQForexMCPClient
 from bot.trade_ledger import TradeLedger
+from utils.nn_meta_filter import nn_meta_filter
 
 logger = logging.getLogger("GushtecEngine")
 
@@ -238,6 +239,12 @@ class GushtecGoldEngine:
             if risk_dist < self.min_risk_pts:
                 logger.info(f"⏭️ [GushtecEngine] Skipped BUY @ {bar_c:.2f}: risk {risk_dist:.2f} < min {self.min_risk_pts:.2f}")
             elif self._passes_mtf_bias("BUY"):
+                fvg_sz = float(self.bull_top - self.bull_bot)
+                nn_ok, _ = nn_meta_filter.passes("GUSHTEC", df.iloc[:-1], "BUY", risk_dist, fvg_sz, self.mcp, self.asset_id)
+                if not nn_ok:
+                    self.bull_top = None
+                    self.bull_bot = None
+                    return
                 tp = round(bar_c + risk_dist * self.rr_ratio, self.digits)
                 self.bull_top = None
                 self.bull_bot = None
@@ -259,6 +266,12 @@ class GushtecGoldEngine:
             if risk_dist < self.min_risk_pts:
                 logger.info(f"⏭️ [GushtecEngine] Skipped SELL @ {bar_c:.2f}: risk {risk_dist:.2f} < min {self.min_risk_pts:.2f}")
             elif self._passes_mtf_bias("SELL"):
+                fvg_sz = float(self.bear_top - self.bear_bot)
+                nn_ok, _ = nn_meta_filter.passes("GUSHTEC", df.iloc[:-1], "SELL", risk_dist, fvg_sz, self.mcp, self.asset_id)
+                if not nn_ok:
+                    self.bear_top = None
+                    self.bear_bot = None
+                    return
                 tp = round(bar_c - risk_dist * self.rr_ratio, self.digits)
                 self.bear_top = None
                 self.bear_bot = None

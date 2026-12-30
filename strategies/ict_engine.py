@@ -21,6 +21,7 @@ from typing import Dict, Any, Optional, List, Set, Callable, Tuple
 import pandas as pd
 from clients.forex_mcp_client import IQForexMCPClient, resolve_dual_ticket_positions
 from gsheet_logger import gsheet_logger
+from utils.nn_meta_filter import nn_meta_filter
 from utils.chart_generator import (
     generate_ict_setup_chart,
     generate_trade_execution_chart,
@@ -598,6 +599,12 @@ class ICTStrategyEngine:
             if symbol == "XAGUSD" and risk_dist < 0.25:
                 risk_dist = 0.25
                 sl = round(exec_px - risk_dist if side == "BUY" else exec_px + risk_dist, digits)
+
+            fvg_sz = abs(float(fvg_h) - float(fvg_l))
+            nn_ok, _ = nn_meta_filter.passes("ICT", df, side, risk_dist, fvg_sz, self.mcp, profile["asset_id"])
+            if not nn_ok:
+                self.pending_fvgs.pop(symbol, None)
+                return
 
             # Calculate dual-take-profit targets:
             # Leg 1: +1.0R (Stage 2 Partial Profit Bank)

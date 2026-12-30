@@ -34,6 +34,7 @@ from copiers.gold_pips_copier import GoldPipsCopier
 from copiers.gsociety_copier import GSocietyCopier
 from copiers.kingmahn_copier import KingmahnCopier
 from copiers.polycarp_copier import PolycarpCopier
+from copiers.academia_copier import AcademiaCopier
 from copiers.channel_manager import ChannelManager
 from strategies.ict_engine import ICTStrategyEngine
 from strategies.news_straddle_engine import NewsStraddleEngine
@@ -97,6 +98,7 @@ async def main():
     parser.add_argument("--leverage", type=int, default=int(os.getenv("DEFAULT_LEVERAGE", "100")))
     parser.add_argument("--blitz-stake", type=float, default=float(os.getenv("BLITZ_STAKE", "2.0")))
     parser.add_argument("--enable-polycarp", action="store_true", default=os.getenv("ENABLE_POLYCARP", "false").lower() == "true")
+    parser.add_argument("--enable-academia", action="store_true", default=os.getenv("ENABLE_ACADEMIA", "true").lower() == "true")
     parser.add_argument("--enable-snd", action="store_true", default=os.getenv("ENABLE_SND", "false").lower() == "true")
     parser.add_argument("--enable-trendline", action="store_true", default=os.getenv("ENABLE_TRENDLINE", "false").lower() == "true")
     parser.add_argument("--enable-crt", action="store_true", default=os.getenv("ENABLE_CRT", "false").lower() == "true")
@@ -181,6 +183,16 @@ async def main():
     polycarp.set_balance(blitz_bid, args.account)
     polycarp.is_enabled = False
 
+    academia_cid = int(os.getenv("ACADEMIA_CHANNEL_ID", "0") or "0")
+    academia = AcademiaCopier(
+        blitz_mcp=blitz_mcp,
+        channel_id=academia_cid,
+        stake_amount=args.blitz_stake,
+        max_gales=int(os.getenv("ACADEMIA_MAX_GALES", "2")),
+        enabled=args.enable_academia,
+    )
+    academia.set_balance(blitz_bid, args.account)
+
     # 4. Register in Channel Manager
     channel_mgr = ChannelManager(
         session_name="user_desktop_session",
@@ -191,6 +203,7 @@ async def main():
     channel_mgr.register_copier(gsociety)
     channel_mgr.register_copier(kingmahn)
     channel_mgr.register_copier(polycarp)
+    channel_mgr.register_copier(academia)
 
     # 5. Create ICT Strategy Engine (Dedicated to Gold & Silver)
     ict_engine = ICTStrategyEngine(

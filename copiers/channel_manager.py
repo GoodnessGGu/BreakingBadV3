@@ -107,6 +107,24 @@ class ChannelManager:
         me = await self.client.get_me()
         logger.info(f"✅ Connected as: {me.first_name} (@{me.username})")
 
+        # Resolve any copier whose channel_id is 0 using its channel_title_match
+        unresolved = [
+            c for c in self.copiers.values()
+            if not getattr(c, "channel_id", 0) and getattr(c, "channel_title_match", "")
+        ]
+        if unresolved:
+            try:
+                async for dialog in self.client.iter_dialogs():
+                    title = (getattr(dialog, "name", None) or getattr(dialog, "title", None) or "").strip()
+                    for c in unresolved:
+                        if c.channel_title_match.lower() in title.lower():
+                            self.channel_to_copier.pop(c.channel_id, None)
+                            c.channel_id = dialog.id
+                            self.channel_to_copier[dialog.id] = c
+                            logger.info(f"🔎 [ChannelManager] Resolved '{c.name}' -> '{title}' (ID: {dialog.id})")
+            except Exception as re_err:
+                logger.warning(f"⚠️ [ChannelManager] Auto-discovery error: {re_err}")
+
         # Startup Lookback Scan for each registered channel
         if self.lookback_mins > 0:
             await self._run_startup_lookback()
@@ -174,6 +192,35 @@ class ChannelManager:
                         await copier.handle_message(txt, m.id, None, m.date, is_startup_scan=True)
             except Exception as e:
                 logger.warning(f"Startup lookback warning for {copier.name} ({cid}): {e}")
+
+    async def find_channel_and_history(self, query: str, limit: int = 8) -> List[Dict[str, Any]]:
+        """Search joined Telethon dialogs by title/username and return recent messages."""
+        if not self.client or not self.client.is_connected():
+            return [{"error": "Telethon client is not connected."}]
+        q = (query or "").strip().lower()
+        matches: List[Dict[str, Any]] = []
+        async for dialog in self.client.iter_dialogs():
+            title = (getattr(dialog, "name", None) or getattr(dialog, "title", None) or "").strip()
+            entity = dialog.entity
+            username = getattr(entity, "username", None) or ""
+            if q in title.lower() or (username and q in username.lower()):
+                msgs_out = []
+                try:
+                    msgs = await self.client.get_messages(dialog.id, limit=limit)
+                    for m in msgs:
+                        txt = (getattr(m, "message", None) or getattr(m, "text", None) or "").strip()
+                        if txt:
+                            dt = m.date.strftime("%Y-%m-%d %H:%M:%S UTC") if m.date else ""
+                            msgs_out.append({"id": m.id, "date": dt, "text": txt[:600]})
+                except Exception as me:
+                    msgs_out.append({"id": 0, "date": "", "text": f"Error fetching messages: {me}"})
+                matches.append({
+                    "id": dialog.id,
+                    "title": title,
+                    "username": username,
+                    "messages": msgs_out,
+                })
+        return matches
 
     async def stop(self):
         self.is_running = False

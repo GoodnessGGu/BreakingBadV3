@@ -1503,6 +1503,26 @@ class TelegramTradingBot:
         )
         return chart_bytes, caption
 
+    async def cmd_scan_channel(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self.is_admin(update.effective_user.id):
+            return
+        query = " ".join(context.args).strip() if context.args else "Academia"
+        await update.message.reply_text(f"🔍 Scanning joined Telegram dialogs for `{query}`...", parse_mode="Markdown")
+        results = await self.channel_mgr.find_channel_and_history(query, limit=6)
+        if not results:
+            await update.message.reply_text(f"❌ No joined channel/group matched `{query}`.", parse_mode="Markdown")
+            return
+        if len(results) == 1 and "error" in results[0]:
+            await update.message.reply_text(f"⚠️ {results[0]['error']}")
+            return
+        lines = []
+        for r in results[:5]:
+            lines.append(f"📡 **{r['title']}**\n• ID: `{r['id']}` | @{r['username'] or 'private'}")
+            for m in r["messages"][:3]:
+                snippet = m["text"].replace("\n", " ")[:180]
+                lines.append(f"  `#{m['id']}` ({m['date']}): {snippet}")
+        await update.message.reply_text("\n".join(lines)[:4000], parse_mode="Markdown")
+
     async def cmd_pnl(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
         if not user:
@@ -3476,6 +3496,7 @@ class TelegramTradingBot:
         self.app.add_handler(CommandHandler("trendlines", self.cmd_trendline))
         self.app.add_handler(CommandHandler("gushtec", self.cmd_gushtec))
         self.app.add_handler(CommandHandler("pnl", self.cmd_pnl))
+        self.app.add_handler(CommandHandler("scan_channel", self.cmd_scan_channel))
         self.app.add_handler(CommandHandler("tl", self.cmd_trendline))
         self.app.add_handler(CommandHandler("mission", self.cmd_mission))
         self.app.add_handler(CommandHandler("strategies", self.cmd_mission))

@@ -11,6 +11,8 @@ Interactive command center for:
 import os
 import re
 import sys
+import html
+import uuid
 import time
 import logging
 import asyncio
@@ -182,6 +184,12 @@ class TelegramTradingBot:
             for copier in self.channel_mgr.copiers.values():
                 setattr(copier, "prop_guardian", self.prop_guardian)
 
+        # Signal Execution Mode: Auto Trade (False) vs Manual Approval (True)
+        self.manual_signal_approval: bool = os.getenv("MANUAL_SIGNAL_APPROVAL", "false").lower() == "true"
+        self.pending_signal_approvals: Dict[str, Dict[str, Any]] = {}
+        if hasattr(self.channel_mgr, "set_approval_callback"):
+            self.channel_mgr.set_approval_callback(self.request_signal_approval)
+
         # Persistent Trade Ledger (Addendum A)
         self.trade_ledger = TradeLedger()
         self.trade_ledger.clear_trades_before_today()
@@ -255,40 +263,112 @@ class TelegramTradingBot:
         logger.info(f"⚡ [Controller] Updated Blitz base stake to: ${self.blitz_stake:.2f}")
         return self.blitz_stake
 
-    async def broadcast_alert(self, text: str):
-        """Send high-priority notification to the admin on Telegram with direct HTTP fallback, and fan out to approved users if enabled."""
+    @staticmethod
+    def _format_clean_html(text: str) -> str:
+        """Convert Markdown-style **bold**/*bold*/`code` into clean Telegram HTML with zero literal asterisks."""
+        escaped = html.escape(str(text or ""), quote=False)
+        escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped, flags=re.DOTALL)
+        escaped = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"<b>\1</b>", escaped)
+        escaped = re.sub(r"`([^`\n]+?)`", r"<code>\1</code>", escaped)
+        # Strip any leftover stray asterisks or backticks
+        escaped = escaped.replace("*", "").replace("`", "")
+        return escaped
+
+    @staticmethod
+    def _strip_markdown_noise(text: str) -> str:
+        return str(text or "").replace("*", "").replace("`", "")
+
+    async def request_signal_approval(self, source: str, summary: str, execute_fn: Callable) -> bool:
+        """
+        Notify the user whenever a signal is picked up.
+        In Auto mode: notifies and returns True immediately.
+        In Manual mode: notifies with Approve / Skip buttons and waits for approval (returns False).
+        """
+        if not self.manual_signal_approval:
+            await self.broadcast_alert(
+                f"📡 **SIGNAL PICKED UP · {source}** (Auto-Trading)\n"
+                f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"{summary}"
+            )
+            return True
+
+        aid = uuid.uuid4().hex[:10]
+        self.pending_signal_approvals[aid] = {
+            "source": source,
+            "summary": summary,
+            "execute_fn": execute_fn,
+            "created_at": time.time(),
+        }
+        kb = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("✅ Approve & Trade", callback_data=f"approve_sig_{aid}"),
+                InlineKeyboardButton("❌ Skip", callback_data=f"skip_sig_{aid}"),
+            ]
+        ])
+        await self.broadcast_alert(
+            f"✋ **SIGNAL PICKED UP · {source}** (Awaiting Approval)\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"{summary}\n\n"
+            f"Tap **Approve & Trade** to execute or **Skip** to ignore.",
+            reply_markup=kb,
+        )
+        return False
+
+    async def broadcast_alert(self, text: str, reply_markup: Any = None):
+        """Send high-priority notification to the admin on Telegram cleanly (HTML, zero raw asterisks), and fan out to approved users if enabled."""
+        clean_html = self._format_clean_html(text)
+        plain_clean = self._strip_markdown_noise(text)
         admin_delivered = False
         if self.app and getattr(self.app, "bot", None):
             try:
                 await self.app.bot.send_message(
                     chat_id=self.admin_id,
-                    text=text
+                    text=clean_html,
+                    parse_mode="HTML",
+                    reply_markup=reply_markup,
                 )
                 admin_delivered = True
-                first_line = text.splitlines()[0] if text else ""
+                first_line = plain_clean.splitlines()[0] if plain_clean else ""
                 logger.info(f"📢 [Broadcast Alert] Dispatched to Admin ({self.admin_id}): {first_line}")
             except Exception as e:
-                logger.warning(f"Error sending broadcast via app.bot: {e}")
+                logger.warning(f"Error sending HTML broadcast via app.bot (retrying clean text): {e}")
+                try:
+                    await self.app.bot.send_message(
+                        chat_id=self.admin_id,
+                        text=plain_clean,
+                        reply_markup=reply_markup,
+                    )
+                    admin_delivered = True
+                except Exception as e2:
+                    logger.warning(f"Error sending plain broadcast via app.bot: {e2}")
 
         # Resilient fallback via direct Telegram HTTP API for Admin
         if not admin_delivered:
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
+                    payload = {"chat_id": self.admin_id, "text": clean_html, "parse_mode": "HTML"}
                     res = await client.post(
                         f"https://api.telegram.org/bot{self.token}/sendMessage",
-                        json={"chat_id": self.admin_id, "text": text}
+                        json=payload,
                     )
+                    if res.status_code >= 400:
+                        await client.post(
+                            f"https://api.telegram.org/bot{self.token}/sendMessage",
+                            json={"chat_id": self.admin_id, "text": plain_clean},
+                        )
                     logger.info(f"📢 [Broadcast Alert Fallback] HTTP {res.status_code}")
             except Exception as e:
                 logger.error(f"Failed to send direct Telegram broadcast alert to admin: {e}")
 
-        # Fan out to approved investor subscribers if user alerts are enabled
+        # Fan out to approved investor subscribers if user alerts are enabled (skip interactive approval prompts)
+        if reply_markup is not None:
+            return
         try:
             subscribers = user_manager.get_broadcast_subscribers(self.admin_id)
             if subscribers and self.app and getattr(self.app, "bot", None):
                 for uid in subscribers:
                     try:
-                        await self.app.bot.send_message(chat_id=uid, text=text)
+                        await self.app.bot.send_message(chat_id=uid, text=clean_html, parse_mode="HTML")
                         await asyncio.sleep(0.04)
                     except Exception as err:
                         logger.debug(f"Could not deliver broadcast alert to subscriber {uid}: {err}")
@@ -296,34 +376,52 @@ class TelegramTradingBot:
             logger.error(f"Error dispatching broadcast alert to subscribers: {e}")
 
     async def broadcast_photo(self, photo_bytes: bytes, caption: str = ""):
-        """Send high-priority chart/image notification to the admin on Telegram, and fan out to approved users if enabled."""
+        """Send high-priority chart/image notification to the admin on Telegram cleanly (HTML, zero raw asterisks), and fan out to approved users if enabled."""
         if not photo_bytes:
             await self.broadcast_alert(caption)
             return
 
+        clean_html = self._format_clean_html(caption)
+        plain_clean = self._strip_markdown_noise(caption)
         admin_delivered = False
         if self.app and getattr(self.app, "bot", None):
             try:
                 await self.app.bot.send_photo(
                     chat_id=self.admin_id,
                     photo=photo_bytes,
-                    caption=caption
+                    caption=clean_html,
+                    parse_mode="HTML",
                 )
                 admin_delivered = True
             except Exception as e:
-                logger.warning(f"Error sending broadcast photo via app.bot: {e}")
+                logger.warning(f"Error sending HTML broadcast photo via app.bot (retrying clean text): {e}")
+                try:
+                    await self.app.bot.send_photo(
+                        chat_id=self.admin_id,
+                        photo=photo_bytes,
+                        caption=plain_clean,
+                    )
+                    admin_delivered = True
+                except Exception as e2:
+                    logger.warning(f"Error sending plain broadcast photo via app.bot: {e2}")
 
         if not admin_delivered:
             # Resilient fallback via direct Telegram HTTP API multipart upload for Admin
             try:
                 async with httpx.AsyncClient(timeout=20.0) as client:
                     files = {"photo": ("chart.png", photo_bytes, "image/png")}
-                    data = {"chat_id": str(self.admin_id), "caption": caption}
-                    await client.post(
+                    data = {"chat_id": str(self.admin_id), "caption": clean_html, "parse_mode": "HTML"}
+                    res = await client.post(
                         f"https://api.telegram.org/bot{self.token}/sendPhoto",
                         data=data,
                         files=files
                     )
+                    if res.status_code >= 400:
+                        await client.post(
+                            f"https://api.telegram.org/bot{self.token}/sendPhoto",
+                            data={"chat_id": str(self.admin_id), "caption": plain_clean},
+                            files={"photo": ("chart.png", photo_bytes, "image/png")},
+                        )
             except Exception as e:
                 logger.error(f"Failed to send direct Telegram photo broadcast to admin: {e}")
                 await self.broadcast_alert(caption)
@@ -334,7 +432,7 @@ class TelegramTradingBot:
             if subscribers and self.app and getattr(self.app, "bot", None):
                 for uid in subscribers:
                     try:
-                        await self.app.bot.send_photo(chat_id=uid, photo=photo_bytes, caption=caption)
+                        await self.app.bot.send_photo(chat_id=uid, photo=photo_bytes, caption=clean_html, parse_mode="HTML")
                         await asyncio.sleep(0.05)
                     except Exception as err:
                         logger.debug(f"Could not deliver broadcast photo to subscriber {uid}: {err}")
@@ -3193,23 +3291,57 @@ class TelegramTradingBot:
             )
 
         # Risk & Sizing / Account Menu
-        elif data in ["btn_settings_menu", "btn_account_menu"]:
+        elif data in ["btn_settings_menu", "btn_account_menu", "toggle_signal_mode"]:
+            if data == "toggle_signal_mode":
+                self.manual_signal_approval = not self.manual_signal_approval
+            mode_txt = "MANUAL APPROVAL (Wait for Tap)" if self.manual_signal_approval else "AUTO TRADE (Immediate)"
             await query.edit_message_text(
                 f"⚙️ *Risk & Order Sizing Settings*\n"
+                f"• Signal Execution: `{mode_txt}`\n"
                 f"• Account: `{self.account_type.upper()}`\n"
                 f"• Forex Lots: `{self.lots:.2f}`\n"
                 f"• Leverage: `{self.leverage}x`\n"
                 f"• Blitz Stake: `${self.blitz_stake:.2f}`\n\n"
                 f"Adjust below or use commands `/lots`, `/leverage`, `/stake`:",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
+            )
+
+        elif data.startswith("approve_sig_"):
+            aid = data.replace("approve_sig_", "")
+            pending = self.pending_signal_approvals.pop(aid, None)
+            if not pending:
+                await query.edit_message_text("⚠️ Signal approval expired or already handled.")
+                return
+            clean_summary = self._format_clean_html(pending["summary"])
+            await query.edit_message_text(
+                f"✅ <b>APPROVED · {html.escape(pending['source'])}</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"{clean_summary}\n\n"
+                f"Executing trade now...",
+                parse_mode="HTML",
+            )
+            asyncio.create_task(pending["execute_fn"]())
+
+        elif data.startswith("skip_sig_"):
+            aid = data.replace("skip_sig_", "")
+            pending = self.pending_signal_approvals.pop(aid, None)
+            if not pending:
+                await query.edit_message_text("⚠️ Signal already handled.")
+                return
+            clean_summary = self._format_clean_html(pending["summary"])
+            await query.edit_message_text(
+                f"⏭️ <b>SKIPPED · {html.escape(pending['source'])}</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"{clean_summary}",
+                parse_mode="HTML",
             )
 
         elif data == "stake_minus":
             self.update_blitz_stake(self.blitz_stake - 1.0)
             await query.edit_message_text(
                 f"⚙️ *Risk & Order Sizing Settings*\nBlitz base stake set to: *${self.blitz_stake:.2f}*",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
             )
 
@@ -3217,7 +3349,7 @@ class TelegramTradingBot:
             self.update_blitz_stake(self.blitz_stake + 1.0)
             await query.edit_message_text(
                 f"⚙️ *Risk & Order Sizing Settings*\nBlitz base stake set to: *${self.blitz_stake:.2f}*",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
             )
 
@@ -3226,7 +3358,7 @@ class TelegramTradingBot:
             self.update_blitz_stake(val)
             await query.edit_message_text(
                 f"⚙️ *Risk & Order Sizing Settings*\nBlitz base stake set to: *${self.blitz_stake:.2f}*",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
             )
 
@@ -3234,7 +3366,7 @@ class TelegramTradingBot:
             self.update_forex_lots(self.lots - 0.1)
             await query.edit_message_text(
                 f"⚙️ *Risk & Order Sizing Settings*\nGlobal Forex lots set to: *{self.lots:.2f}*",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
             )
 
@@ -3242,7 +3374,7 @@ class TelegramTradingBot:
             self.update_forex_lots(self.lots + 0.1)
             await query.edit_message_text(
                 f"⚙️ *Risk & Order Sizing Settings*\nGlobal Forex lots set to: *{self.lots:.2f}*",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
             )
 
@@ -3251,7 +3383,7 @@ class TelegramTradingBot:
             self.update_forex_lots(val)
             await query.edit_message_text(
                 f"⚙️ *Risk & Order Sizing Settings*\nGlobal Forex lots set to: *{self.lots:.2f}*",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
             )
 
@@ -3260,7 +3392,7 @@ class TelegramTradingBot:
             self.update_forex_leverage(val)
             await query.edit_message_text(
                 f"⚙️ *Risk & Order Sizing Settings*\nGlobal Forex leverage set to: *{self.leverage}x*",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
             )
 
@@ -3290,7 +3422,7 @@ class TelegramTradingBot:
 
             await query.edit_message_text(
                 "✅ Switched to *PRACTICE (Training)* Account mode!",
-                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake),
+                reply_markup=settings_menu_keyboard(self.account_type, self.lots, self.leverage, self.blitz_stake, self.manual_signal_approval),
                 parse_mode="Markdown"
             )
 

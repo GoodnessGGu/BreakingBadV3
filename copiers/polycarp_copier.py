@@ -141,7 +141,7 @@ class PolycarpCopier(BaseCopier):
         logger.info(f"📨 [Polycarp] Parsed Signal: {sig['pair']} {sig['direction'].upper()} ({sig['expiry_mins']}m)")
         asyncio.create_task(self.schedule_and_execute(sig, gale_level=0))
 
-    async def schedule_and_execute(self, sig: Dict[str, Any], gale_level: int = 0):
+    async def schedule_and_execute(self, sig: Dict[str, Any], gale_level: int = 0, approved: bool = False):
         pair = sig["pair"]
         direction = sig["direction"]
         expiry_secs = sig["expiry_secs"]
@@ -193,7 +193,23 @@ class PolycarpCopier(BaseCopier):
             chosen_exp = min(avail_expirations, key=lambda x: abs(x - expiry_secs))
             logger.info(f"[Polycarp] Adjusted expiration from {expiry_secs}s to {chosen_exp}s based on asset limits.")
 
-        # 3. Place Trade on Blitz MCP
+        # 3. Notify / Check Manual Approval on initial entry (gale_level == 0)
+        if gale_level == 0 and not approved:
+            summary = (
+                f"Asset: `{pair}` ({asset.get('name')})\n"
+                f"Direction: `{direction.upper()}`\n"
+                f"Stake: `${stake:.2f}` · Payout: `{profit_percent}%` · Expiry: `{chosen_exp}s`"
+            )
+            exec_sig = dict(sig)
+            exec_sig["entry_time"] = None
+            allowed = await self.check_execution_approval(
+                summary,
+                lambda s=exec_sig: self.schedule_and_execute(s, gale_level=0, approved=True),
+            )
+            if not allowed:
+                return
+
+        # 4. Place Trade on Blitz MCP
         gale_tag = f" [Gale {gale_level}]" if gale_level > 0 else ""
         logger.info(f"🚀 [Polycarp] Executing Blitz trade{gale_tag}: {pair} (ID: {asset_id}) {direction.upper()} ${stake} ({chosen_exp}s)")
         await self.notify(

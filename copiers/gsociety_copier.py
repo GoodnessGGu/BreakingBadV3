@@ -146,7 +146,7 @@ class GSocietyCopier(BaseCopier):
             pass
         return {"buy": 0.0, "sell": 0.0, "mid": 0.0}
 
-    async def execute_signal(self, sig: Dict[str, Any]):
+    async def execute_signal(self, sig: Dict[str, Any], approved: bool = False):
         prices = self.get_market_price()
         side = sig["side"]
         exec_price = prices["buy"] if side == "BUY" else prices["sell"]
@@ -235,6 +235,18 @@ class GSocietyCopier(BaseCopier):
             if not allowed:
                 logger.warning(f"🛡️ [PropFirm Guard] GSociety trade rejected: {reason}")
                 await self.notify(f"🛡️ **[PROP FIRM GUARD] Gold Trade Skipped**\n\nReason: {reason}")
+                return
+
+        if not approved:
+            summary = (
+                f"Asset: `XAUUSD` | Side: `{side}`\n"
+                f"SL: `{sig.get('sl', 0):.2f}`"
+            )
+            allowed = await self.check_execution_approval(
+                summary,
+                lambda s=sig: self.execute_signal(s, approved=True),
+            )
+            if not allowed:
                 return
 
         for o in orders_to_place:

@@ -168,7 +168,7 @@ class GoldPipsCopier(BaseCopier):
         if sig:
             await self.execute_signal(sig)
 
-    async def execute_signal(self, sig: Dict[str, Any]):
+    async def execute_signal(self, sig: Dict[str, Any], approved: bool = False):
         side = sig["side"]
         prices = self.get_market_price()
         cur_mid = prices["mid"]
@@ -270,6 +270,18 @@ class GoldPipsCopier(BaseCopier):
             if not allowed:
                 logger.warning(f"🛡️ [PropFirm Guard] GoldPips trade rejected: {reason}")
                 await self.notify(f"🛡️ **[PROP FIRM GUARD] Gold Trade Skipped**\n\nReason: {reason}")
+                return
+
+        if not approved:
+            summary = (
+                f"Asset: `XAUUSD` | Side: `{side}`\n"
+                f"Entry: `{sig.get('entry_low', 0):.2f} - {sig.get('entry_high', 0):.2f}` | SL: `{sig.get('sl', 0):.2f}`"
+            )
+            allowed = await self.check_execution_approval(
+                summary,
+                lambda s=sig: self.execute_signal(s, approved=True),
+            )
+            if not allowed:
                 return
 
         for o in orders_to_place:

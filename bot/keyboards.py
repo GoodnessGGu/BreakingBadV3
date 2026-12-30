@@ -608,9 +608,23 @@ def mission_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(keyboard)
 
 
-def settings_menu_keyboard(account_type: str, lots: float, leverage: int, blitz_stake: float) -> InlineKeyboardMarkup:
+def settings_menu_keyboard(
+    account_type: str,
+    lots: float,
+    leverage: int,
+    blitz_stake: float,
+    manual_approval: bool = False,
+) -> InlineKeyboardMarkup:
     is_training = account_type.lower() == "training"
+    sig_mode_lbl = (
+        "✋ Signal Mode: MANUAL APPROVAL (Wait)"
+        if manual_approval
+        else "🤖 Signal Mode: AUTO TRADE"
+    )
     keyboard = [
+        [
+            InlineKeyboardButton(sig_mode_lbl, callback_data="toggle_signal_mode")
+        ],
         [
             InlineKeyboardButton(
                 f"{'✅ ' if is_training else ''}Practice (Training)",

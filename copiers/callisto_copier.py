@@ -221,7 +221,7 @@ class CallistoCopier(BaseCopier):
         except asyncio.CancelledError:
             pass
 
-    async def execute_trade(self, side: str, prices: Dict[str, float], conf: Dict[str, Any]):
+    async def execute_trade(self, side: str, prices: Dict[str, float], conf: Dict[str, Any], approved: bool = False):
         zone = self.active_zones.get(side, {})
         exec_price = prices["buy"] if side == "BUY" else prices["sell"]
 
@@ -302,6 +302,18 @@ class CallistoCopier(BaseCopier):
             f"• Orders:\n{plan_desc}"
         )
         await self.notify(msg)
+
+        if not approved:
+            summary = (
+                f"Asset: `XAUUSD` | Side: `{side}`\n"
+                f"Entry: `{exec_price:.2f}` | Zone: `{zone.get('low', 0):.2f} - {zone.get('high', 0):.2f}`"
+            )
+            allowed = await self.check_execution_approval(
+                summary,
+                lambda s=side, p=prices, c=conf: self.execute_trade(s, p, c, approved=True),
+            )
+            if not allowed:
+                return
 
         for o in orders_to_place:
             res = self.mcp.place_market_order(

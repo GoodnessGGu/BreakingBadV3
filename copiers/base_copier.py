@@ -15,12 +15,29 @@ class BaseCopier(abc.ABC):
         self.is_enabled = enabled
         self.notify_cb: Optional[Callable] = None
         self.notify_photo_cb: Optional[Callable] = None
+        self.approval_cb: Optional[Callable] = None
 
     def set_notification_callback(self, cb: Callable):
         self.notify_cb = cb
 
     def set_photo_notification_callback(self, cb: Callable):
         self.notify_photo_cb = cb
+
+    def set_approval_callback(self, cb: Callable):
+        self.approval_cb = cb
+
+    async def check_execution_approval(self, summary: str, execute_fn: Callable) -> bool:
+        """
+        Notify about picked-up signal and either auto-approve (returns True)
+        or queue for manual user approval via Telegram buttons (returns False).
+        """
+        if not self.approval_cb:
+            return True
+        try:
+            return bool(await self.approval_cb(self.name, summary, execute_fn))
+        except Exception as e:
+            logger.warning(f"[{self.name}] Approval callback error (failing open): {e}")
+            return True
 
     async def notify(self, message: str):
         if self.notify_cb:

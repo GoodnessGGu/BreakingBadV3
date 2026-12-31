@@ -952,6 +952,28 @@ class TelemetryServer:
         await self._broadcast_str(json.dumps(frame))
         return web.json_response({"ok": True, "filters": self._active_filters}, headers=cors)
 
+    async def _handle_academia_history(self, request: web.Request) -> web.Response:
+        """GET /api/academia_history?limit=300  — read-only export of AcademiaDoTrader channel messages."""
+        cors = {"Access-Control-Allow-Origin": "*"}
+        if not self._is_authorized(request):
+            return web.json_response({"error": "Unauthorized"}, status=401, headers=cors)
+        limit = min(500, max(10, int(request.query.get("limit", "300"))))
+        copier = self.channel_mgr.get_copier("academiadotrader") if self.channel_mgr else None
+        cid = getattr(copier, "channel_id", 0) or -1001583498719
+        client = getattr(self.channel_mgr, "client", None) if self.channel_mgr else None
+        if not client or not client.is_connected():
+            return web.json_response({"error": "Telethon not connected"}, status=503, headers=cors)
+        out = []
+        async for m in client.iter_messages(cid, limit=limit):
+            txt = (getattr(m, "message", None) or getattr(m, "text", None) or "").strip()
+            if txt:
+                out.append({
+                    "id": m.id,
+                    "date": m.date.isoformat() if m.date else None,
+                    "text": txt,
+                })
+        return web.json_response({"ok": True, "channel_id": cid, "count": len(out), "messages": out}, headers=cors)
+
     async def _handle_ws(self, request: web.Request) -> web.StreamResponse:
         if not self._get_expected_token():
             return web.json_response(
@@ -1042,6 +1064,7 @@ class TelemetryServer:
         app.router.add_get("/ws/live", self._handle_ws)
         app.router.add_post("/api/filter", self._handle_filter)
         app.router.add_route("OPTIONS", "/api/filter", self._handle_filter)
+        app.router.add_get("/api/academia_history", self._handle_academia_history)
 
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()

@@ -22,17 +22,18 @@ logger = logging.getLogger("AcademiaCopier")
 CURRENCIES = r"(?:EUR|USD|GBP|JPY|AUD|NZD|CAD|CHF|THB|BRL|TRY|PLN|IDR|SAR|VND|MXN|COP)"
 
 # Matches formats like:
+#   09:35 ⬆️ USDCAD CALL 5m
+#   09:30 🔴 GBPUSD PUT 5m
 #   08:40 AUDUSD PUT
 #   • 09:00 - USD/CAD - CALL (M5)
-#   🕐 09:15;EURUSD;PUT;M5
-#   10:25 EUR/JPY OTC COMPRA
 SIGNAL_LINE_RE = re.compile(
-    rf"(?:^|\s)(\d{{1,2}}:\d{{2}})\s*[-–—•|;:,]*\s*"
+    rf"(?:^|\s)(\d{{1,2}}:\d{{2}})(?:[\s\W_]*?)"
     rf"({CURRENCIES}\s*/?\s*{CURRENCIES})"
-    rf"(?:\s*[-–—•|;:,]*\s*(\(?OTC\)?))?"
-    rf"(?:\s*[-–—•|;:,]*\s*M?(\d{{1,2}})\s*(?:m|min)?)?"
-    rf"\s*[-–—•|;:,]*\s*"
-    rf"(CALL|PUT|COMPRA|VENDA|BUY|SELL)\b",
+    rf"(?:[\s\W_]*?(\(?OTC\)?))?"
+    rf"(?:[\s\W_]*?M?(\d{{1,2}})\s*(?:m|min)\b)?"
+    rf"[\s\W_]*?"
+    rf"(CALL|PUT|COMPRA|VENDA|BUY|SELL)\b"
+    rf"(?:[\s\W_]*?M?(\d{{1,2}})\s*(?:m|min)\b)?",
     re.IGNORECASE,
 )
 
@@ -113,8 +114,9 @@ class AcademiaSignalParser:
             pair = f"{raw_pair[:3]}/{raw_pair[3:]} (OTC)" if otc else f"{raw_pair[:3]}/{raw_pair[3:]}"
 
             line_exp = default_exp
-            if m.group(4) and int(m.group(4)) in (1, 2, 3, 5, 15):
-                line_exp = int(m.group(4))
+            exp_group = m.group(4) or m.group(6)
+            if exp_group and int(exp_group) in (1, 2, 3, 5, 15):
+                line_exp = int(exp_group)
 
             raw_dir = m.group(5).upper()
             direction = "call" if raw_dir in ("CALL", "COMPRA", "BUY") else "put"

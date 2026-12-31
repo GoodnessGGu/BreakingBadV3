@@ -309,7 +309,14 @@ class TelemetryServer:
                 return self._clean_ticker(resolved)
         inst = raw_pos.get("instrument_id")
         if inst:
-            return self._clean_ticker(resolve_symbol_name(str(inst), symbol_map))
+            inst_str = str(inst).strip()
+            if "." in inst_str:
+                tail = inst_str.split(".")[-1]
+                if tail.isdigit():
+                    resolved = resolve_symbol_name(tail, symbol_map)
+                    if resolved and not resolved.startswith("ID"):
+                        return self._clean_ticker(resolved)
+            return self._clean_ticker(resolve_symbol_name(inst_str, symbol_map))
         return "UNKNOWN"
 
     def _resolve_engine_for_position(self, pos_id: Any, pair: str, ledger_open_map: Dict[str, str]) -> str:

@@ -3,10 +3,10 @@ copiers/academia_copier.py - Academia do Trader Blitz Options Copier
 
 Parses daily scheduled signal lists and live signal alerts from the
 "Academia do Trader⚡" Telegram channel (Portuguese / BRT UTC-3 format)
-and executes them as 5-minute Blitz Options via IQBlitzMCPClient.
+and executes them as Blitz Options via IQBlitzMCPClient with smart
+Martingale management (G1 cap, >=82% payout gate, cross-trade recovery).
 """
 
-import os
 import re
 import logging
 import asyncio
@@ -19,12 +19,20 @@ from copiers.polycarp_copier import PolycarpCopier, PolycarpSignalParser
 
 logger = logging.getLogger("AcademiaCopier")
 
+CURRENCIES = r"(?:EUR|USD|GBP|JPY|AUD|NZD|CAD|CHF|THB|BRL|TRY|PLN|IDR|SAR|VND|MXN|COP)"
+
+# Matches formats like:
+#   08:40 AUDUSD PUT
+#   • 09:00 - USD/CAD - CALL (M5)
+#   🕐 09:15;EURUSD;PUT;M5
+#   10:25 EUR/JPY OTC COMPRA
 SIGNAL_LINE_RE = re.compile(
-    r'^\s*(?:[\U0001F300-\U0001FAFF\u2600-\u27BF]\s*)?'
-    r'(\d{1,2}):(\d{2})\s+'
-    r'([A-Z]{6}|[A-Z]{3}/[A-Z]{3})\s*'
-    r'(\(?OTC\)?)?\s+'
-    r'(CALL|PUT|COMPRA|VENDA|BUY|SELL)\b',
+    rf"(?:^|\s)(\d{{1,2}}:\d{{2}})\s*[-–—•|;:,]*\s*"
+    rf"({CURRENCIES}\s*/?\s*{CURRENCIES})"
+    rf"(?:\s*[-–—•|;:,]*\s*(\(?OTC\)?))?"
+    rf"(?:\s*[-–—•|;:,]*\s*M?(\d{{1,2}})\s*(?:m|min)?)?"
+    rf"\s*[-–—•|;:,]*\s*"
+    rf"(CALL|PUT|COMPRA|VENDA|BUY|SELL)\b",
     re.IGNORECASE,
 )
 
@@ -44,6 +52,12 @@ class AcademiaSignalParser:
         )
 
     @staticmethod
+    def is_signal_list_header(text: str) -> bool:
+        upper = text.upper()
+        times = re.findall(r"\b\d{1,2}:\d{2}\b", text)
+        return ("SINAIS" in upper or "LISTA" in upper) or len(times) >= 2
+
+    @staticmethod
     def parse_signal_list(
         text: str,
         expiry_mins: int = 5,
@@ -60,7 +74,7 @@ class AcademiaSignalParser:
 
         # Optional explicit date header like 📅 30/12/2026 or 30/12
         base_date = now_tz.date()
-        date_m = re.search(r'(\d{2})/(\d{2})(?:/(\d{4}))?', text)
+        date_m = re.search(r"(\d{2})/(\d{2})(?:/(\d{4}))?", text)
         if date_m:
             try:
                 day = int(date_m.group(1))
@@ -70,26 +84,39 @@ class AcademiaSignalParser:
             except ValueError:
                 pass
 
-        # Optional timeframe override in header (e.g., M5, M1, 5 min)
-        tf_m = re.search(r'\bM(\d{1,2})\b|(\d{1,2})\s*(?:min|m)\b', text, re.IGNORECASE)
+        # Header timeframe override (e.g., M5, M1, M15, 5 min)
+        default_exp = expiry_mins
+        tf_m = re.search(r"\bM(\d{1,2})\b|\b(\d{1,2})\s*(?:min|minutos?)\b", text, re.IGNORECASE)
         if tf_m:
             tf_val = int(tf_m.group(1) or tf_m.group(2))
             if tf_val in (1, 2, 3, 5, 15):
-                expiry_mins = tf_val
+                default_exp = tf_val
 
         parsed: List[Dict[str, Any]] = []
-        for line in text.splitlines():
-            m = SIGNAL_LINE_RE.match(line.strip())
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            m = SIGNAL_LINE_RE.search(line)
             if not m:
                 continue
-            hr, mn = int(m.group(1)), int(m.group(2))
-            raw_pair = m.group(3).upper().replace("/", "")
-            otc = bool(m.group(4)) or ("OTC" in line.upper())
-            raw_dir = m.group(5).upper()
 
+            hhmm = m.group(1)
+            hr, mn = [int(x) for x in hhmm.split(":")]
+            if hr > 23 or mn > 59:
+                continue
+
+            raw_pair = re.sub(r"[^A-Z]", "", m.group(2).upper())
             if len(raw_pair) != 6:
                 continue
+            otc = bool(m.group(3)) or ("OTC" in line.upper())
             pair = f"{raw_pair[:3]}/{raw_pair[3:]} (OTC)" if otc else f"{raw_pair[:3]}/{raw_pair[3:]}"
+
+            line_exp = default_exp
+            if m.group(4) and int(m.group(4)) in (1, 2, 3, 5, 15):
+                line_exp = int(m.group(4))
+
+            raw_dir = m.group(5).upper()
             direction = "call" if raw_dir in ("CALL", "COMPRA", "BUY") else "put"
 
             try:
@@ -106,10 +133,10 @@ class AcademiaSignalParser:
             parsed.append({
                 "pair": pair,
                 "direction": direction,
-                "expiry_mins": expiry_mins,
-                "expiry_secs": expiry_mins * 60,
+                "expiry_mins": line_exp,
+                "expiry_secs": line_exp * 60,
                 "entry_time": entry_dt,
-                "raw": line.strip(),
+                "raw": line,
             })
         return parsed
 
@@ -120,8 +147,9 @@ class AcademiaCopier(PolycarpCopier):
         blitz_mcp: IQBlitzMCPClient,
         channel_id: int = 0,
         stake_amount: float = 2.0,
-        max_gales: int = 2,
+        max_gales: int = 1,
         martingale_multiplier: float = 2.2,
+        min_recovery_payout: int = 82,
         enabled: bool = True,
         channel_title_match: str = "Academia do Trader",
     ):
@@ -135,6 +163,8 @@ class AcademiaCopier(PolycarpCopier):
         )
         self.name = "AcademiaDoTrader"
         self.channel_title_match = channel_title_match
+        self.min_recovery_payout = int(min_recovery_payout)
+        self.pending_recovery_units: int = 0
         self.scheduled_keys: set = set()
         self._scheduled_tasks: List[asyncio.Task] = []
 
@@ -155,11 +185,12 @@ class AcademiaCopier(PolycarpCopier):
         if AcademiaSignalParser.is_result_recap(text):
             return
 
-        # 1. Batch signal list (e.g. "08:40 AUDUSD PUT")
+        # 1. Batch signal list (e.g. "⚡ SINAIS IQ OPTION M5 – 30/12/2026")
         signals = AcademiaSignalParser.parse_signal_list(text)
         if signals:
             now_utc = datetime.now(pytz.UTC)
             queued = 0
+            upcoming: List[Dict[str, Any]] = []
             for sig in signals:
                 entry_utc = sig["entry_time"].astimezone(pytz.UTC)
                 delay = (entry_utc - now_utc).total_seconds()
@@ -170,17 +201,30 @@ class AcademiaCopier(PolycarpCopier):
                     continue
                 self.scheduled_keys.add(dedup_key)
                 queued += 1
+                upcoming.append(sig)
                 self._scheduled_tasks.append(
                     asyncio.create_task(self._wait_and_execute(sig, delay))
                 )
 
             if queued > 0:
-                logger.info(f"📅 [Academia] Queued {queued}/{len(signals)} scheduled 5m signals")
+                first_sig = upcoming[0]
+                logger.info(
+                    f"📅 [Academia] Queued {queued}/{len(signals)} scheduled "
+                    f"{first_sig['expiry_mins']}m signals (first @ {first_sig['entry_time'].strftime('%H:%M BRT')})"
+                )
                 await self.notify(
                     f"📅 **[ACADEMIA DO TRADER] Queued {queued} Signals**\n"
-                    f"• Stake: `${self.stake_amount:.2f}` | Max Gales: `{self.max_gales}`\n"
-                    f"• Next Entry: `{signals[0]['entry_time'].strftime('%H:%M BRT')}` ({signals[0]['pair']})"
+                    f"• Expiry: `{first_sig['expiry_mins']}m` | Base Stake: `${self.stake_amount:.2f}`\n"
+                    f"• Smart Martingale: `G{self.max_gales} cap` + `≥{self.min_recovery_payout}%` payout gate\n"
+                    f"• Next Entry: `{first_sig['entry_time'].strftime('%H:%M BRT')}` ({first_sig['pair']} {first_sig['direction'].upper()})"
                 )
+            else:
+                logger.info(f"📅 [Academia] Parsed {len(signals)} signals in list, all already expired (>60s past).")
+            return
+
+        # Prevent multi-line lists from falling through into single-signal immediate execution!
+        if AcademiaSignalParser.is_signal_list_header(text):
+            logger.warning(f"⚠️ [Academia] Detected signal list header but parsed 0 lines. Sample: {text[:250]!r}")
             return
 
         # 2. Fallback: single live signal alert (do not execute old startup messages)
@@ -189,7 +233,7 @@ class AcademiaCopier(PolycarpCopier):
         if PolycarpSignalParser.is_signal_message(text):
             sig = PolycarpSignalParser.parse_signal(text, default_tz="America/Sao_Paulo")
             if sig:
-                logger.info(f"📨 [Academia] Live Signal: {sig['pair']} {sig['direction'].upper()}")
+                logger.info(f"📨 [Academia] Live Signal: {sig['pair']} {sig['direction'].upper()} ({sig['expiry_mins']}m)")
                 asyncio.create_task(self.schedule_and_execute(sig, gale_level=0))
 
     async def _wait_and_execute(self, sig: Dict[str, Any], delay: float):
@@ -197,7 +241,140 @@ class AcademiaCopier(PolycarpCopier):
             await asyncio.sleep(delay)
         if not self.is_enabled:
             return
-        # Clear entry_time so PolycarpCopier.schedule_and_execute fires immediately on time
         exec_sig = dict(sig)
         exec_sig["entry_time"] = None
         await self.schedule_and_execute(exec_sig, gale_level=0)
+
+    async def schedule_and_execute(self, sig: Dict[str, Any], gale_level: int = 0, approved: bool = False):
+        pair = sig["pair"]
+        direction = sig["direction"]
+        expiry_secs = int(sig.get("expiry_secs") or 300)
+
+        # Smart stake: apply cross-trade recovery step (+50% per pending unit, capped at 2 units) on fresh G0
+        if gale_level == 0 and self.pending_recovery_units > 0:
+            boost = 1.0 + 0.5 * min(2, self.pending_recovery_units)
+            stake = round(self.stake_amount * boost, 2)
+        else:
+            stake = round(self.stake_amount * (self.martingale_multiplier ** gale_level), 2)
+
+        asset = self.blitz.find_asset(pair)
+        if not asset:
+            logger.error(f"❌ [Academia] Asset not found in Blitz MCP for '{pair}'")
+            return
+
+        asset_id = asset.get("asset_id")
+        profit_percent = int(asset.get("profit_percent", 80) or 80)
+        is_open = asset.get("is_open", False)
+        avail_expirations = asset.get("expiration_sizes_seconds") or [300]
+
+        if not is_open:
+            logger.warning(f"⚠️ [Academia] Asset {pair} (ID: {asset_id}) is currently CLOSED.")
+            return
+
+        # Payout gate on Martingale recovery steps
+        if gale_level > 0 and profit_percent < self.min_recovery_payout:
+            self.pending_recovery_units = min(3, self.pending_recovery_units + 1)
+            logger.info(
+                f"🛡️ [Academia] Skipping Gale {gale_level} on {pair}: payout {profit_percent}% < {self.min_recovery_payout}%. "
+                f"Carrying recovery to next 82%+ signal."
+            )
+            await self.notify(
+                f"🛡️ **[ACADEMIA SMART GUARD] Gale {gale_level} Deferred**\n"
+                f"• `{pair}` payout `{profit_percent}%` < `{self.min_recovery_payout}%`.\n"
+                f"• Carrying recovery step to next high-payout signal."
+            )
+            return
+
+        chosen_exp = expiry_secs if expiry_secs in avail_expirations else min(avail_expirations, key=lambda x: abs(x - expiry_secs))
+
+        if gale_level == 0 and not approved:
+            summary = (
+                f"Asset: `{pair}` ({asset.get('name')})\n"
+                f"Direction: `{direction.upper()}`\n"
+                f"Stake: `${stake:.2f}` · Payout: `{profit_percent}%` · Expiry: `{chosen_exp}s`"
+            )
+            exec_sig = dict(sig)
+            exec_sig["entry_time"] = None
+            allowed = await self.check_execution_approval(
+                summary,
+                lambda s=exec_sig: self.schedule_and_execute(s, gale_level=0, approved=True),
+            )
+            if not allowed:
+                return
+
+        gale_tag = f" [Gale {gale_level}]" if gale_level > 0 else ""
+        logger.info(f"🚀 [Academia] Executing {pair} {direction.upper()} ${stake:.2f} ({chosen_exp}s){gale_tag}")
+        res = self.blitz.place_trade(
+            balance_id=self.balance_id,
+            asset_id=asset_id,
+            direction=direction,
+            amount=stake,
+            profit_percent=profit_percent,
+            expiration_size=chosen_exp,
+        )
+        if "position_id" in res:
+            pos_id = res["position_id"]
+            self.open_trades[pos_id] = {
+                "position_id": pos_id,
+                "asset_id": asset_id,
+                "pair": pair,
+                "direction": direction,
+                "amount": stake,
+                "profit_percent": profit_percent,
+                "expiration_size": chosen_exp,
+                "gale_level": gale_level,
+                "sig": sig,
+            }
+            await self.notify(
+                f"✅ **[ACADEMIA OPENED] #{pos_id} {pair} {direction.upper()}{gale_tag}**\n"
+                f"• Stake: `${stake:.2f}` · Payout: `{profit_percent}%` · Expiry: `{chosen_exp}s`"
+            )
+            asyncio.create_task(self._monitor_academia_settlement(pos_id, chosen_exp, gale_level))
+        else:
+            logger.error(f"❌ [Academia] Trade failed: {res}")
+
+    async def _monitor_academia_settlement(self, pos_id: int, exp_secs: int, gale_level: int = 0):
+        await asyncio.sleep(exp_secs + 4)
+        trade = None
+        for _ in range(3):
+            try:
+                history = self.blitz.get_trade_history(limit=15, use_cache=False)
+                trade = next((h for h in history if h.get("position_id") == pos_id), None)
+                if trade:
+                    break
+            except Exception:
+                pass
+            await asyncio.sleep(2)
+
+        info = self.open_trades.pop(pos_id, {})
+        pair = info.get("pair", "Blitz")
+        direction = info.get("direction", "call")
+        sig = info.get("sig", {"pair": pair, "direction": direction, "expiry_secs": exp_secs, "expiry_mins": exp_secs // 60})
+        if not trade:
+            return
+
+        res_str = str(trade.get("result", "")).lower()
+        profit = float(trade.get("profit", 0.0))
+        is_win = (res_str == "win" or profit > 0)
+        gale_label = f" (Gale {gale_level})" if gale_level > 0 else ""
+
+        if is_win:
+            self.pending_recovery_units = max(0, self.pending_recovery_units - 1)
+            await self.notify(
+                f"🏆 **[ACADEMIA WIN{gale_label}] +${profit:.2f}**\n"
+                f"• `{pair}` `{direction.upper()}` (`#{pos_id}`)"
+            )
+        elif gale_level < self.max_gales:
+            next_gale = gale_level + 1
+            await self.notify(
+                f"🔄 **[ACADEMIA RECOVERY — G{next_gale}/{self.max_gales}]**\n"
+                f"• Loss on `{pair}`{gale_label} (`-${abs(profit):.2f}`), evaluating Gale {next_gale}..."
+            )
+            asyncio.create_task(self.schedule_and_execute(sig, gale_level=next_gale, approved=True))
+        else:
+            self.pending_recovery_units = min(3, self.pending_recovery_units + 1)
+            await self.notify(
+                f"🛡️ **[ACADEMIA G{self.max_gales} CAP HIT] {pair}**\n"
+                f"• Stopped same-candle Martingale after G{self.max_gales} (`-${abs(profit):.2f}`).\n"
+                f"• Deferring recovery (+50% step) to next fresh signal."
+            )

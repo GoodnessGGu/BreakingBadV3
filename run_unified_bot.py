@@ -188,7 +188,7 @@ async def main():
         blitz_mcp=blitz_mcp,
         channel_id=academia_cid,
         stake_amount=args.blitz_stake,
-        max_gales=int(os.getenv("ACADEMIA_MAX_GALES", "2")),
+        max_gales=int(os.getenv("ACADEMIA_MAX_GALES", "1")),
         enabled=args.enable_academia,
     )
     academia.set_balance(blitz_bid, args.account)

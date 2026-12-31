@@ -16,6 +16,7 @@ import pytz
 
 from clients.blitz_mcp_client import IQBlitzMCPClient
 from copiers.polycarp_copier import PolycarpCopier, PolycarpSignalParser
+from bot.trade_ledger import TradeLedger
 
 logger = logging.getLogger("AcademiaCopier")
 
@@ -149,9 +150,8 @@ class AcademiaCopier(PolycarpCopier):
         blitz_mcp: IQBlitzMCPClient,
         channel_id: int = 0,
         stake_amount: float = 2.0,
-        max_gales: int = 1,
+        max_gales: int = 2,
         martingale_multiplier: float = 2.2,
-        min_recovery_payout: int = 82,
         enabled: bool = True,
         channel_title_match: str = "Academia do Trader",
     ):
@@ -165,8 +165,7 @@ class AcademiaCopier(PolycarpCopier):
         )
         self.name = "AcademiaDoTrader"
         self.channel_title_match = channel_title_match
-        self.min_recovery_payout = int(min_recovery_payout)
-        self.pending_recovery_units: int = 0
+        self.ledger = TradeLedger()
         self.scheduled_keys: set = set()
         self._scheduled_tasks: List[asyncio.Task] = []
 
@@ -217,7 +216,7 @@ class AcademiaCopier(PolycarpCopier):
                 await self.notify(
                     f"📅 **[ACADEMIA DO TRADER] Queued {queued} Signals**\n"
                     f"• Expiry: `{first_sig['expiry_mins']}m` | Base Stake: `${self.stake_amount:.2f}`\n"
-                    f"• Smart Martingale: `G{self.max_gales} cap` + `≥{self.min_recovery_payout}%` payout gate\n"
+                    f"• Full Gale: `G0 → G{self.max_gales}` (`{self.martingale_multiplier}x`, no payout gate)\n"
                     f"• Next Entry: `{first_sig['entry_time'].strftime('%H:%M BRT')}` ({first_sig['pair']} {first_sig['direction'].upper()})"
                 )
             else:
@@ -252,12 +251,7 @@ class AcademiaCopier(PolycarpCopier):
         direction = sig["direction"]
         expiry_secs = int(sig.get("expiry_secs") or 300)
 
-        # Smart stake: apply cross-trade recovery step (+50% per pending unit, capped at 2 units) on fresh G0
-        if gale_level == 0 and self.pending_recovery_units > 0:
-            boost = 1.0 + 0.5 * min(2, self.pending_recovery_units)
-            stake = round(self.stake_amount * boost, 2)
-        else:
-            stake = round(self.stake_amount * (self.martingale_multiplier ** gale_level), 2)
+        stake = round(self.stake_amount * (self.martingale_multiplier ** gale_level), 2)
 
         asset = self.blitz.find_asset(pair)
         if not asset:
@@ -271,20 +265,6 @@ class AcademiaCopier(PolycarpCopier):
 
         if not is_open:
             logger.warning(f"⚠️ [Academia] Asset {pair} (ID: {asset_id}) is currently CLOSED.")
-            return
-
-        # Payout gate on Martingale recovery steps
-        if gale_level > 0 and profit_percent < self.min_recovery_payout:
-            self.pending_recovery_units = min(3, self.pending_recovery_units + 1)
-            logger.info(
-                f"🛡️ [Academia] Skipping Gale {gale_level} on {pair}: payout {profit_percent}% < {self.min_recovery_payout}%. "
-                f"Carrying recovery to next 82%+ signal."
-            )
-            await self.notify(
-                f"🛡️ **[ACADEMIA SMART GUARD] Gale {gale_level} Deferred**\n"
-                f"• `{pair}` payout `{profit_percent}%` < `{self.min_recovery_payout}%`.\n"
-                f"• Carrying recovery step to next high-payout signal."
-            )
             return
 
         chosen_exp = expiry_secs if expiry_secs in avail_expirations else min(avail_expirations, key=lambda x: abs(x - expiry_secs))
@@ -327,6 +307,19 @@ class AcademiaCopier(PolycarpCopier):
                 "gale_level": gale_level,
                 "sig": sig,
             }
+            try:
+                self.ledger.record_open(
+                    position_id=f"blitz-{pos_id}",
+                    symbol=pair.replace("/", "").replace(" (OTC)", ""),
+                    side="BUY" if direction == "call" else "SELL",
+                    lots=stake,
+                    entry=0.0,
+                    sl=0.0,
+                    tp=0.0,
+                    strategy="Academia",
+                )
+            except Exception:
+                pass
             await self.notify(
                 f"✅ **[ACADEMIA OPENED] #{pos_id} {pair} {direction.upper()}{gale_tag}**\n"
                 f"• Stake: `${stake:.2f}` · Payout: `{profit_percent}%` · Expiry: `{chosen_exp}s`"
@@ -357,26 +350,35 @@ class AcademiaCopier(PolycarpCopier):
 
         res_str = str(trade.get("result", "")).lower()
         profit = float(trade.get("profit", 0.0))
+        stake = float(info.get("amount") or self.stake_amount)
         is_win = (res_str == "win" or profit > 0)
+        pnl = profit if is_win else (-abs(profit) if profit < 0 else -stake)
         gale_label = f" (Gale {gale_level})" if gale_level > 0 else ""
 
+        try:
+            self.ledger.record_close(
+                position_id=f"blitz-{pos_id}",
+                pnl=pnl,
+                exit_reason=f"Blitz Expiry G{gale_level}",
+                strategy_fallback="Academia",
+            )
+        except Exception:
+            pass
+
         if is_win:
-            self.pending_recovery_units = max(0, self.pending_recovery_units - 1)
             await self.notify(
-                f"🏆 **[ACADEMIA WIN{gale_label}] +${profit:.2f}**\n"
+                f"🏆 **[ACADEMIA WIN{gale_label}] +${pnl:.2f}**\n"
                 f"• `{pair}` `{direction.upper()}` (`#{pos_id}`)"
             )
         elif gale_level < self.max_gales:
             next_gale = gale_level + 1
             await self.notify(
                 f"🔄 **[ACADEMIA RECOVERY — G{next_gale}/{self.max_gales}]**\n"
-                f"• Loss on `{pair}`{gale_label} (`-${abs(profit):.2f}`), evaluating Gale {next_gale}..."
+                f"• Loss on `{pair}`{gale_label} (`-${abs(pnl):.2f}`), firing Gale {next_gale}..."
             )
             asyncio.create_task(self.schedule_and_execute(sig, gale_level=next_gale, approved=True))
         else:
-            self.pending_recovery_units = min(3, self.pending_recovery_units + 1)
             await self.notify(
-                f"🛡️ **[ACADEMIA G{self.max_gales} CAP HIT] {pair}**\n"
-                f"• Stopped same-candle Martingale after G{self.max_gales} (`-${abs(profit):.2f}`).\n"
-                f"• Deferring recovery (+50% step) to next fresh signal."
+                f"❌ **[ACADEMIA CYCLE LOSS] {pair}**\n"
+                f"• Ended in loss after Gale {self.max_gales} (`-${abs(pnl):.2f}`)."
             )

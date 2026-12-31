@@ -175,6 +175,7 @@ def history_menu_keyboard(category: str = "all", period: str = "all", page: int 
         ],
         [
             InlineKeyboardButton(f"{'✅ ' if cat == 'blitz' else ''}⚡ Blitz", callback_data=f"hist_blitz_{per}_1"),
+            InlineKeyboardButton(f"{'✅ ' if cat == 'academia' else ''}🎓 Academia", callback_data=f"hist_academia_{per}_1"),
             InlineKeyboardButton(f"{'✅ ' if cat == 'gushtec' else ''}🥇 Gushtec", callback_data=f"hist_gushtec_{per}_1"),
             InlineKeyboardButton(f"{'✅ ' if cat == 'manual' else ''}👤 Manual", callback_data=f"hist_manual_{per}_1")
         ],
@@ -569,7 +570,8 @@ def pnl_menu_keyboard(category: str = "all", period: str = "all") -> InlineKeybo
         [
             InlineKeyboardButton(f"{'✅ ' if cat == 'crt' else ''}🕯️ CRT", callback_data=f"pnl_crt_{per}"),
             InlineKeyboardButton(f"{'✅ ' if cat == 'snd' else ''}🏛️ S&D", callback_data=f"pnl_snd_{per}"),
-            InlineKeyboardButton(f"{'✅ ' if cat == 'trendline' else ''}📐 Trendline", callback_data=f"pnl_trendline_{per}")
+            InlineKeyboardButton(f"{'✅ ' if cat == 'trendline' else ''}📐 Trendline", callback_data=f"pnl_trendline_{per}"),
+            InlineKeyboardButton(f"{'✅ ' if cat == 'academia' else ''}🎓 Academia", callback_data=f"pnl_academia_{per}")
         ],
         [
             InlineKeyboardButton(f"{'📍 ' if per == 'all' else ''}All Time", callback_data=f"pnl_{cat}_all"),

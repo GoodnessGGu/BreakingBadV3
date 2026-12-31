@@ -291,6 +291,8 @@ class TradeLedger:
             return " AND LOWER(strategy) IN ('trendline', 'trendlines', 'tl')", []
         elif strat_low in ("gushtec", "gushtec gold", "gushtec_gold"):
             return " AND LOWER(strategy) IN ('gushtec', 'gushtec gold', 'gushtec_gold')", []
+        elif strat_low in ("academia", "academiadotrader", "academia do trader"):
+            return " AND LOWER(strategy) IN ('academia', 'academiadotrader', 'academia do trader')", []
         return " AND LOWER(strategy) = LOWER(?)", [strategy]
 
     def get_open_trades(self, strategy: Optional[str] = None) -> List[Dict[str, Any]]:

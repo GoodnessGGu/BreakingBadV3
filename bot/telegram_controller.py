@@ -1398,6 +1398,8 @@ class TelegramTradingBot:
             strat_arg = "ICT"
         elif cat_lower in ("gushtec", "gushtec_gold", "gushtec gold"):
             strat_arg = "Gushtec"
+        elif cat_lower in ("academia", "academiadotrader", "academia do trader"):
+            strat_arg = "Academia"
         elif cat_lower in ("cfd", "copiers", "copier"):
             strat_arg = "cfd"
         elif cat_lower in ("manual", "unattributed"):
@@ -1496,7 +1498,7 @@ class TelegramTradingBot:
         cat = "all"
         per = "today"
         pg = 1
-        valid_cats = ["all", "cfd", "ict", "crt", "trendline", "snd", "gushtec", "blitz", "manual"]
+        valid_cats = ["all", "cfd", "ict", "crt", "trendline", "snd", "gushtec", "academia", "blitz", "manual"]
         if context.args:
             if context.args[0].lower() in valid_cats:
                 cat = context.args[0].lower()
@@ -1546,6 +1548,7 @@ class TelegramTradingBot:
         strat_map = {
             "all": None,
             "gushtec": "Gushtec",
+            "academia": "Academia",
             "ict": "ICT",
             "crt": "CRT",
             "snd": "S&D",
@@ -1559,6 +1562,7 @@ class TelegramTradingBot:
         cat_label = {
             "all": "All Strategies",
             "gushtec": "Gushtec Gold",
+            "academia": "Academia do Trader",
             "ict": "ICT Engine",
             "crt": "CRT Engine",
             "snd": "S&D Engine",
@@ -1632,7 +1636,7 @@ class TelegramTradingBot:
         cat = "all"
         per = "all"
         if context.args:
-            if context.args[0].lower() in ("all", "gushtec", "ict", "crt", "snd", "trendline", "cfd"):
+            if context.args[0].lower() in ("all", "gushtec", "academia", "ict", "crt", "snd", "trendline", "cfd"):
                 cat = context.args[0].lower()
             if len(context.args) > 1 and context.args[1].lower() in ("all", "today", "7d", "30d"):
                 per = context.args[1].lower()
@@ -1670,7 +1674,7 @@ class TelegramTradingBot:
             return
         cat = "all"
         per = "all"
-        valid_cats = ["all", "cfd", "ict", "crt", "trendline", "snd", "gushtec", "blitz", "manual"]
+        valid_cats = ["all", "cfd", "ict", "crt", "trendline", "snd", "gushtec", "academia", "blitz", "manual"]
         if context.args:
             if context.args[0].lower() in valid_cats:
                 cat = context.args[0].lower()
